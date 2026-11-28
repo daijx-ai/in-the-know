@@ -12,7 +12,7 @@
 打开「终端」，粘贴这一行回车：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/daijx-ai/in-the-know/main/install.sh | bash
+curl -fsSL https://github.com/daijx-ai/in-the-know/releases/latest/download/install.sh | bash
 ```
 
 它会：
@@ -26,7 +26,9 @@ curl -fsSL https://raw.githubusercontent.com/daijx-ai/in-the-know/main/install.s
 
 > 应用没有经过苹果公证。用上面的命令安装不会被拦；如果你是从网页手动下载 zip 再双击打开，macOS 会提示“无法验证开发者”，到「系统设置 → 隐私与安全性」最下面点「仍要打开」即可。
 
-只装其中一个：`curl -fsSL …/install.sh | bash -s -- --only chaoxi`（或 `--only xlys`）。
+只装其中一个：在命令末尾加 `-s -- --only chaoxi`（或 `--only xlys`）。
+
+> 安装脚本放在 Release 里而不是 `raw.githubusercontent.com`：国内网络常连不上后者。
 
 ## 用起来是什么样
 

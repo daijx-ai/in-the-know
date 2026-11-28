@@ -1,7 +1,7 @@
 #!/bin/bash
 # 一键安装「朝夕」+「心里有数」，装好就是联动的：心里有数读朝夕的日程和清单，菜单栏里点完成会写回朝夕。
 #
-#   curl -fsSL https://raw.githubusercontent.com/daijx-ai/in-the-know/main/install.sh | bash
+#   curl -fsSL https://github.com/daijx-ai/in-the-know/releases/latest/download/install.sh | bash
 #
 # 可选参数（用 bash -s -- <参数> 传）：
 #   --ai / --no-ai   打开 / 不打开每天的 AI 扫描（需要 Claude Code）；不写时检测到 claude 会问你
