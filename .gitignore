@@ -1,0 +1,30 @@
+# 只放行公开的源码；其余一律不进仓库（个人文档、演示快照、推广素材、构建产物）。
+/*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/install.sh
+!/打开心里有数.command
+!/scripts/
+!/web/
+!/prompts/
+!/tests/
+!/macapp/
+/macapp/*
+!/macapp/README.md
+!/macapp/Sources/
+!/macapp/scripts/
+!/macapp/dev/
+
+# 个人数据永远不进仓库
+/scripts/build_demo_data.py
+demo/data.js
+*.local.json
+config.json
+ledger.json
+state.json
+scanlog.jsonl
+raw/
+candidates/
+__pycache__/
+.DS_Store

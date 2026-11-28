@@ -1,0 +1,116 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+import WebKit
+
+// MARK: 完整视图：普通窗口内嵌现有网页，不跳浏览器
+
+@MainActor final class FullView: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private var web: WKWebView?
+
+    func show() {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 800),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "心里有数"
+            w.isReleasedWhenClosed = false
+            w.setFrameAutosaveName("FullView")
+            if w.frame.origin == .zero { w.center() }
+            let web = WKWebView(frame: w.contentLayoutRect)
+            web.autoresizingMask = [.width, .height]
+            w.contentView = web
+            w.delegate = self
+            self.window = w; self.web = web
+        }
+        web?.load(URLRequest(url: Env.baseURL))
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+// MARK: 设置
+
+@MainActor final class SettingsModel: ObservableObject {
+    @Published var login = SMAppService.mainApp.status == .enabled
+    @Published var loginNote = ""
+    @AppStorage("notifyMorning") var morning = true
+    @AppStorage("notifyDue") var due = true
+    @AppStorage("notifyDispatch") var dispatch = true
+    @AppStorage("projectDir") var projectDir = ""
+    @AppStorage("port") var port = 0
+    var onServiceChange: () -> Void = {}
+    var authText: () -> String = { "" }
+
+    init() { refreshLogin() }
+    func refreshLogin() {
+        let s = SMAppService.mainApp.status
+        login = s == .enabled
+        loginNote = s == .requiresApproval ? "等系统允许：系统设置 › 通用 › 登录项" : s == .enabled ? "登录后会自动出现在菜单栏" : "没有设为登录时启动"
+    }
+    /// 只有用户在这里拨开关才会注册登录项；代码里默认关闭，从不自动注册。
+    func setLogin(_ on: Bool) {
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+        catch { loginNote = "没设成：\(error.localizedDescription)" ; login = SMAppService.mainApp.status == .enabled; return }
+        refreshLogin()
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var m: SettingsModel
+    @State private var portText = ""
+    var body: some View {
+        Form {
+            Section {
+                Toggle("登录时启动", isOn: Binding(get: { m.login }, set: { m.setLogin($0) }))
+                Text(m.loginNote).font(.caption).foregroundStyle(.secondary)
+            }
+            Section("通知") {
+                Toggle("晨报：今天的新简报出来时一条", isOn: $m.morning)
+                Toggle("快到点：要你动手的事前 30 分钟", isOn: $m.due)
+                Toggle("交给 AI 的事做好或没做成", isOn: $m.dispatch)
+                Text("系统通知：\(m.authText())").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("服务") {
+                HStack {
+                    TextField("项目目录", text: Binding(get: { m.projectDir.isEmpty ? Env.defaultProject : m.projectDir },
+                                                    set: { m.projectDir = $0 == Env.defaultProject ? "" : $0; m.onServiceChange() }))
+                    Button("选择…") { choose() }
+                }
+                TextField("端口", text: $portText)
+                    .onSubmit { m.port = Int(portText) ?? 0; portText = String(Env.port); m.onServiceChange() }
+                if let o = Env.baseOverride {
+                    Text("现在连的是 XLYS_BASE_URL=\(o.absoluteString)，不托管服务").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { portText = String(Env.port); m.refreshLogin() }
+    }
+    private func choose() {
+        let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false
+        p.directoryURL = URL(fileURLWithPath: Env.projectDir)
+        if p.runModal() == .OK, let u = p.url { m.projectDir = u.path == Env.defaultProject ? "" : u.path; m.onServiceChange() }
+    }
+}
+
+@MainActor final class SettingsWindow {
+    private var window: NSWindow?
+    let model = SettingsModel()
+    func show() {
+        if window == nil {
+            let host = NSHostingController(rootView: SettingsView(m: model))
+            host.sizingOptions = [.preferredContentSize]
+            let w = NSWindow(contentViewController: host)
+            w.title = "心里有数 · 设置"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}

@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>心里有数</title>
+<style>
+:root{
+  --bg:#F6F5F1; --paper:#FFFFFF; --ink:#1C1B19; --ink2:#4A4843; --muted:#8A867E; --line:#E6E3DC; --line2:#EFEDE7;
+  --hover:#F1EFEA; --focus:#2F5BD3;
+  --due:#C2412D; --wait:#3F51A3; --decide:#B7791F; --opp:#1F8A80; --learn:#7A9483; --think:#8B867D; --ai:#7D6B9A; --do:#4A4843;
+  --ok:#2E8B57; --warn:#C28A12; --fail:#C2412D; --off:#A9A59C;
+  --shadow:0 1px 2px rgba(28,27,25,.06),0 8px 24px rgba(28,27,25,.06);
+  --mono:"SF Mono",ui-monospace,Menlo,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#161614; --paper:#1E1E1B; --ink:#ECEAE4; --ink2:#C4C1B9; --muted:#8C8981; --line:#2E2D29; --line2:#262522; --hover:#25241F;
+  --due:#E06A52; --wait:#8C9BE8; --decide:#E0A84A; --opp:#4DBDB1; --learn:#9DB5A5; --think:#A6A196; --ai:#B3A2D1; --do:#C4C1B9;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.3);
+}}
+:root[data-theme="dark"]{
+  --bg:#161614; --paper:#1E1E1B; --ink:#ECEAE4; --ink2:#C4C1B9; --muted:#8C8981; --line:#2E2D29; --line2:#262522; --hover:#25241F;
+  --due:#E06A52; --wait:#8C9BE8; --decide:#E0A84A; --opp:#4DBDB1; --learn:#9DB5A5; --think:#A6A196; --ai:#B3A2D1; --do:#C4C1B9;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.3);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+#rest .tag{display:none}
+.cover{margin-top:-8px!important;margin-bottom:18px!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+body{font-size:14px;line-height:1.55}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 28px 80px}
+/* top bar */
+.top{display:flex;align-items:center;gap:10px;height:56px;border-bottom:1px solid var(--line);margin-bottom:24px}
+.brand{font-weight:600;letter-spacing:.02em}
+.top .date{color:var(--muted);font-size:13px}
+.top .sp{flex:1}
+.kbtn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-size:13px}
+.kbtn:hover{background:var(--hover)}
+kbd{font-family:var(--mono);font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.ghost{font-size:12px;color:var(--muted)} .ghost:hover{color:var(--ink)}
+.status{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:8px;font-size:12.5px;color:var(--ink2)}
+.status:hover,.status[aria-expanded="true"]{background:var(--hover)}
+.status .num2{font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.status .gap{color:var(--due)}
+.badge{font-size:12.5px;color:var(--ink2);text-decoration:none;height:30px;display:inline-flex;align-items:center;padding:0 10px;border-radius:8px}
+.badge:hover{background:var(--hover)}
+.badge b{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:9px;background:var(--decide);color:#fff;font-size:11px;margin-left:6px;padding:0 5px}
+.subh{font-size:12px;color:var(--muted);margin:14px 0 2px}
+.receipt{margin-top:14px;padding:14px 16px;border:1px dashed var(--line);border-radius:10px;font-size:13.5px;color:var(--ink2);display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.receipt b{color:var(--ink);font-weight:600}
+.receipt .gap{color:var(--due)}
+.receipt .forgot{margin:0}
+.chgtag{font-size:11.5px;color:#fff;background:var(--due);border-radius:4px;padding:0 6px;line-height:18px}
+.slot{font-family:var(--mono);font-size:12px;color:var(--ink2);border:1px dashed var(--line);border-radius:4px;padding:0 5px;line-height:18px}
+.domh{display:flex;align-items:baseline;gap:6px;margin:22px 0 2px;font-size:12.5px;font-weight:600;color:var(--ink2)}
+.domh .c{font-family:var(--mono);font-size:12px;color:var(--muted);font-weight:400}
+.dueinput{font:inherit;font-size:12px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);padding:1px 4px}
+/* hero */
+.hero{display:grid;grid-template-columns:auto 1fr;gap:6px 28px;align-items:end;margin-bottom:18px}
+.num{font-size:112px;line-height:.9;font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.num small{font-size:20px;font-weight:500;letter-spacing:0;margin-left:6px;color:var(--ink2)}
+.claim h1{font-size:24px;line-height:1.35;font-weight:600;margin:0 0 6px}
+.claim p{margin:0;color:var(--ink2);font-size:15px}
+.claim p b{color:var(--due);font-weight:600}
+/* coverage strip */
+.cover{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:10px;background:var(--paper);overflow:hidden;margin:18px 0 10px}
+.src{flex:1 1 0;min-width:150px;text-align:left;padding:10px 14px;border-right:1px solid var(--line2);display:flex;flex-direction:column;gap:2px}
+.src:last-child{border-right:0}
+.src:hover{background:var(--hover)}
+.src .n{display:flex;align-items:center;gap:7px;font-weight:500;font-size:13px}
+.src .t{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.src[aria-expanded="true"]{background:var(--hover)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}
+.st-ok{background:var(--ok)} .st-warn{background:var(--warn)} .st-fail{background:var(--fail)} .st-off{background:transparent;border:1.5px solid var(--off)}
+.srcdetail{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:14px 16px;margin-bottom:10px;font-size:13px}
+.srcdetail table{width:100%;border-collapse:collapse}
+.srcdetail td{padding:4px 0;vertical-align:top;border-bottom:1px solid var(--line2)}
+.srcdetail td:first-child{color:var(--muted);width:96px}
+.srcdetail tr:last-child td{border-bottom:0}
+.forgot{display:inline-flex;align-items:center;gap:8px;margin:2px 0;font-size:13px;color:var(--ink2);border-bottom:1px dashed var(--muted);padding-bottom:1px}
+.forgot:hover{color:var(--ink);border-color:var(--ink)}
+/* layout */
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:56px;align-items:start}
+section{margin-bottom:44px}
+.sh{display:flex;align-items:baseline;gap:8px;margin:0 0 12px}
+.sh h2{font-size:16px;font-weight:600;margin:0;letter-spacing:0}
+.sh .c{font-size:14px;color:var(--muted)}
+.sh .sp{flex:1}
+.sh .hint{font-size:12px;color:var(--muted)}
+.card{background:var(--paper);border-radius:14px;padding:4px 20px;box-shadow:0 0 0 1px var(--line),0 1px 3px rgba(28,27,25,.04)}
+aside .card{padding:8px 16px 10px}
+aside{position:sticky;top:16px}
+/* mismatch */
+.mm{padding:12px 0;border-bottom:1px solid var(--line2);display:grid;grid-template-columns:3px 1fr;gap:0 14px}
+.mm .bar{background:var(--decide);border-radius:2px}
+.mm h3{font-size:14.5px;margin:0 0 2px;font-weight:600}
+.mm p{margin:0 0 6px;color:var(--ink2)}
+.mm .srcs{font-size:12px;color:var(--muted)}
+.mm .act{font-size:12.5px;margin-top:6px;display:flex;gap:14px;flex-wrap:wrap}
+.link{color:var(--focus)} .link:hover{text-decoration:underline}
+/* tray */
+.cand{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line2)}
+.cand .txt{flex:1}
+.cand .from{font-size:12px;color:var(--muted)}
+.cand .ops{display:flex;gap:6px;flex:none}
+.pill{height:26px;padding:0 10px;border-radius:6px;border:1px solid var(--line);font-size:12.5px;background:var(--paper)}
+.pill:hover{background:var(--hover)}
+.pill.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.pill.pri:hover{opacity:.88}
+.fold{margin-top:10px;font-size:13px;color:var(--ink2)}
+.fold > button{display:flex;align-items:center;gap:8px;color:var(--ink2)}
+.fold > button:hover{color:var(--ink)}
+.chev{display:inline-block;transition:transform .2s;font-size:10px;color:var(--muted)}
+[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.fgroups{margin:8px 0 0 18px}
+.fg{border-left:2px solid var(--line);padding:2px 0 6px 12px;margin-bottom:6px}
+.fg.unsure{border-color:var(--decide)}
+.fg summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline}
+.fg summary::-webkit-details-marker{display:none}
+.fg summary b{font-weight:600}
+.fg summary .c{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.fg ul{margin:6px 0 0;padding:0;list-style:none}
+.fg li{font-size:12.5px;color:var(--ink2);padding:3px 0;display:flex;gap:8px}
+.fg li .r{color:var(--muted);flex:none;width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fg li button{margin-left:auto;flex:none}
+/* rows */
+.list{list-style:none;margin:0;padding:0}
+.row{position:relative}
+.list .row + .row{border-top:1px solid var(--line2)}
+.rowmain{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:14px;align-items:start;padding:13px 0}
+.check{width:18px;height:18px;margin-top:2px;border-radius:50%;border:1.5px solid var(--c,var(--muted));display:grid;place-items:center;color:transparent;font-size:11px;line-height:1;transition:background .15s,color .15s}
+.check:hover{color:var(--c);background:color-mix(in srgb,var(--c) 10%,transparent)}
+.row.done .check{background:var(--c);color:#fff}
+.body{min-width:0;cursor:pointer}
+.ttl{font-size:15px;line-height:1.45}
+.row.done .ttl{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line)}
+.sub{font-size:12.5px;line-height:1.5;color:var(--muted);margin-top:3px}
+.sub span + span::before{content:"·";margin:0 6px;color:var(--line)}
+.sub .hot{color:var(--due)}
+.sub .chg{color:var(--due);font-weight:500}
+#rest .sub .dom{display:none}
+.right{display:flex;align-items:center;gap:4px;padding-top:1px;min-height:24px}
+.time{font-family:var(--mono);font-size:12.5px;color:var(--ink2);padding:0 4px}
+.time.sug{color:var(--muted)}
+.ops{display:flex;gap:2px;opacity:0;transition:opacity .12s}
+.row:hover .ops,.row:focus-within .ops{opacity:1}
+.mini{height:26px;padding:0 9px;border-radius:6px;font-size:12.5px;color:var(--ink2)}
+.mini:hover{background:var(--hover);color:var(--ink)}
+.row.done .ops,.dropped .ops{opacity:1}
+.row.skipped .ttl{color:var(--muted)}
+.skipmark{border-style:dashed;color:var(--muted)}
+.menu button div{margin-top:1px}
+.detail{padding:0 0 14px 34px;font-size:13px;color:var(--ink2)}
+.detail blockquote{margin:6px 0;padding:6px 12px;border-left:2px solid var(--line);color:var(--ink2);background:var(--bg);border-radius:0 6px 6px 0}
+.detail .why{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chip{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--ink2)}
+.row.dragging{opacity:.4}
+.row.over{box-shadow:0 -2px 0 var(--focus)}
+#next .row{cursor:grab}
+.tag{font-size:11.5px;color:var(--muted)}
+.due{color:var(--due)}
+.sched{font-family:var(--mono);color:var(--ink2)}
+/* right col */
+aside section{margin-bottom:30px}
+.tl{list-style:none;margin:0;padding:0;position:relative}
+.tl li{display:grid;grid-template-columns:48px 1fr;gap:10px;padding:5px 0;font-size:13px}
+.tl .tm{font-family:var(--mono);font-size:12px;color:var(--muted);padding-top:1px}
+.tl li.stale .tt{text-decoration:line-through;text-decoration-color:var(--decide);color:var(--muted)}
+.tl .flag{color:var(--decide);font-size:11.5px;margin-left:6px}
+.tl li.tent .tt{border:1px dashed var(--ink2);border-radius:5px;padding:1px 7px;display:inline-block}
+.tl li.tent .tt small{color:var(--muted)}
+.tl li.now .tm{color:var(--due);font-weight:600}
+.nowline{height:0;border-top:1px solid var(--due);margin:2px 0 2px 48px;position:relative}
+.nowline::before{content:"";position:absolute;left:-4px;top:-4px;width:7px;height:7px;border-radius:50%;background:var(--due)}
+.rd{padding:9px 0;border-top:1px solid var(--line2);display:grid;grid-template-columns:3px 1fr;gap:0 10px;font-size:13px}
+.rd .bar{border-radius:2px}
+.rd .w{font-size:12px;color:var(--muted)}
+.rdh{font-size:12px;color:var(--muted);margin:10px 0 4px;display:flex;justify-content:space-between}
+.dropped .row .title .tx{color:var(--muted)}
+.foot{margin-top:40px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap}
+/* dialogs */
+.scrim{position:fixed;inset:0;background:rgba(20,20,18,.28);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:20}
+.scrim.on{display:flex}
+.dlg{width:min(560px,calc(100vw - 32px));background:var(--paper);border-radius:12px;box-shadow:var(--shadow),0 0 0 1px var(--line);overflow:hidden}
+.dlg header{padding:14px 18px 0;font-size:13px;color:var(--muted);display:flex;justify-content:space-between}
+.dlg .body{padding:10px 18px 18px}
+.dlg input[type=text]{width:100%;font:inherit;font-size:17px;border:0;outline:0;background:transparent;color:var(--ink);padding:8px 0;border-bottom:1px solid var(--line)}
+.steps{list-style:none;margin:14px 0 0;padding:0;font-size:13px}
+.steps li{display:flex;gap:10px;padding:3px 0;color:var(--muted)}
+.steps li.done{color:var(--ink2)}
+.steps li .s{font-family:var(--mono);width:16px}
+.result{margin-top:12px;padding:12px 14px;border-radius:8px;background:var(--bg);font-size:13.5px}
+.result b{font-weight:600}
+.typepick{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.typepick button{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;border:1px solid var(--line);border-radius:6px;padding:3px 9px}
+.typepick button[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset}
+.dlg .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.field{display:flex;gap:10px;align-items:center;margin:10px 0}
+.field label{width:56px;color:var(--muted);font-size:13px}
+.field select,.field input{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.preview{font-family:var(--mono);font-size:12px;background:var(--bg);border-radius:8px;padding:10px 12px;white-space:pre-wrap;color:var(--ink2);margin-top:10px}
+.menu{position:absolute;right:0;top:36px;z-index:10;background:var(--paper);border-radius:10px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:6px;min-width:200px}
+.menu button{display:block;width:100%;text-align:left;padding:7px 10px;border-radius:6px;font-size:13px}
+.menu button:hover{background:var(--hover)}
+.menu .h{font-size:11.5px;color:var(--muted);padding:4px 10px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--ink);color:var(--paper);border-radius:9px;padding:9px 14px;font-size:13px;display:flex;gap:14px;align-items:center;transition:.22s;z-index:30;pointer-events:none}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
+.toast button{color:var(--paper);opacity:.75;text-decoration:underline}
+.fab{display:none}
+@media (max-width:860px){
+  .wrap{padding:0 16px 96px}
+  .grid{grid-template-columns:1fr;gap:8px}
+  .hero{grid-template-columns:1fr}
+  .num{font-size:84px}
+  .claim h1{font-size:20px}
+  .src{flex:1 1 45%;border-bottom:1px solid var(--line2)}
+  .top .kbtn,.top .date,#theme{display:none}
+  .top{gap:4px}
+  .status{padding:0 6px}
+  .fab{display:flex;position:fixed;left:16px;right:16px;bottom:16px;height:46px;border-radius:12px;background:var(--ink);color:var(--paper);align-items:center;justify-content:center;font-size:15px;z-index:15;box-shadow:var(--shadow)}
+  .rowops{display:flex}
+  .meta .note{display:none}
+  .grip{display:none}
+  .rowmain{grid-template-columns:20px minmax(0,1fr);gap:4px 12px}
+  .right{grid-column:2;justify-content:flex-start;min-height:0}
+  .right:empty{display:none}
+  .ops{display:none;opacity:1}
+  .row:focus-within .ops,.row.done .ops,.dropped .ops{display:flex}
+  .top{height:auto;flex-wrap:wrap;padding:10px 0;row-gap:2px}
+  .brand{flex:1 0 100%}
+  .status{padding:0;font-size:12px}
+  .badge{padding:0 0 0 8px;font-size:12px}
+  .sp{display:none}
+  .card{padding:2px 14px}
+  .meta{flex-wrap:wrap}
+  .fg li .r{display:none}
+}
+.offline{max-width:560px;margin:18vh auto 0;padding:24px 28px;background:var(--paper);border-radius:14px;box-shadow:0 0 0 1px var(--line);font-size:14px;color:var(--ink2)}
+.offline h1{font-size:18px;margin:0 0 8px;color:var(--ink)}
+.offline code{font-family:var(--mono);font-size:12px;background:var(--bg);padding:1px 5px;border-radius:4px}
+#refresh[data-busy="1"]{color:var(--warn)}
+.toast.err{background:var(--due)}
+.hist{font-size:12px;color:var(--muted);margin-top:4px}
+.fg li .why2{color:var(--muted);font-size:11.5px;margin-left:6px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="offline" id="offline" hidden></div>
+<div class="wrap" id="wrap">
+  <div class="top">
+    <span class="brand">心里有数</span>
+    <span class="date" id="date"></span>
+    <span class="sp"></span>
+    <button class="status" id="status" aria-expanded="false"></button>
+    <a class="badge" id="houseBadge" href="#secHouse"></a>
+    <button class="ghost" id="theme" aria-label="切换明暗">明暗</button>
+    <button class="ghost" id="refresh" aria-live="polite">刷新</button>
+    <button class="kbtn" id="openCap">记一件事 <kbd>⌘K</kbd></button>
+  </div>
+
+  <div class="cover" id="cover" role="group" aria-label="各来源扫描记录" hidden></div>
+  <div id="srcdetail"></div>
+
+  <div class="grid">
+    <main>
+      <section>
+        <div class="sh"><h2>今天先做</h2><span class="c" id="nextC"></span><span class="sp"></span><span class="hint">AI 先排，拖动可以调</span></div>
+        <div class="card"><ul class="list" id="next"></ul></div>
+      </section>
+
+      <section>
+        <div class="sh"><h2>截止</h2><span class="c" id="dueC"></span><span class="sp"></span><span class="hint">日期越近越靠前</span></div>
+        <div id="due"></div>
+      </section>
+
+      <section>
+        <div class="sh"><h2>剩下的</h2><span class="c" id="restC"></span><span class="sp"></span><span class="hint">按领域分开</span></div>
+        <div id="rest"></div>
+        <div class="receipt" id="receipt"></div>
+      </section>
+
+      <section id="secDone" hidden>
+        <div class="sh"><h2>今天完成了</h2><span class="c" id="doneC"></span><span class="sp"></span><span class="hint">点圆圈可以重新打开</span></div>
+        <ul class="list" id="doneList"></ul>
+      </section>
+
+      <section class="dropped" id="secSkip" hidden>
+        <div class="sh"><h2>不用做</h2><span class="c" id="skipC"></span><span class="sp"></span><span class="hint">和“完成”分开记，可以放回</span></div>
+        <ul class="list" id="skipList"></ul>
+      </section>
+
+      <section class="dropped" id="secDrop" hidden>
+        <div class="sh"><h2>放下了</h2><span class="c" id="dropC"></span><span class="sp"></span><span class="hint">到条件时自己回来，仍然计入总数</span></div>
+        <ul class="list" id="dropped"></ul>
+      </section>
+
+      <section id="secHouse">
+        <div class="sh"><h2>要你处理一下</h2><span class="c" id="houseC"></span><span class="sp"></span><span class="hint">整理用，不急</span></div>
+        <div id="mmWrap"><div class="subh">对不上</div><div id="mm"></div></div>
+        <div id="trayWrap"><div class="subh">录音里新捞到的 · 确认之后才算数</div><div id="tray"></div>
+          <div class="fold">
+            <button id="foldBtn" aria-expanded="false"><span class="chev">▶</span><span id="foldLbl"></span></button>
+            <div class="fgroups" id="fgroups" hidden></div>
+          </div></div>
+      </section>
+    </main>
+
+    <aside>
+      <section>
+        <div class="sh"><h2>今天 · 朝夕</h2><span class="sp"></span><span class="hint" id="tlHint">从朝夕读回</span></div>
+        <div class="card"><ul class="tl" id="tl"></ul></div>
+      </section>
+      <section>
+        <div class="sh"><h2>待读</h2><span class="c" id="readC"></span></div>
+        <div class="card" id="reads"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div class="foot" id="foot"></div>
+</div>
+
+<button class="fab" id="fab">记一件事 · 或者“我想起一件”</button>
+
+<!-- capture / forgot dialog -->
+<div class="scrim" id="capScrim" role="dialog" aria-modal="true" aria-labelledby="capTitle">
+  <div class="dlg">
+    <header><span id="capTitle">记一件事</span><span><kbd>esc</kbd></span></header>
+    <div class="body">
+      <input type="text" id="capIn" placeholder="一句话，比如：周三前问助教实验 2 的字段" autocomplete="off">
+      <ol class="steps" id="steps" hidden></ol>
+      <div id="capRes"></div>
+    </div>
+  </div>
+</div>
+
+<!-- schedule dialog -->
+<div class="scrim" id="schScrim" role="dialog" aria-modal="true" aria-labelledby="schTitle">
+  <div class="dlg">
+    <header><span id="schTitle">排进朝夕</span><span><kbd>esc</kbd></span></header>
+    <div class="body">
+      <div id="schItem" style="font-size:15px;font-weight:500;margin-bottom:6px"></div>
+      <div class="field"><label for="schDate">日期</label>
+        <select id="schDate"></select></div>
+      <div class="field"><label for="schTime">时间</label>
+        <input id="schTime" type="time" value="18:00"> <label style="width:auto"><input type="checkbox" id="schNoTime"> 不定时</label></div>
+      <div class="field"><label for="schDur">时长</label>
+        <select id="schDur"><option value="0">不设</option><option value="30">30 分钟</option><option value="60" selected>1 小时</option><option value="90">1.5 小时</option><option value="120">2 小时</option></select></div>
+      <div class="preview" id="schPrev"></div>
+      <div class="actions"><button class="pill" id="schCancel">取消</button><button class="pill pri" id="schOk">写入朝夕</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- pause confirm dialog -->
+<div class="scrim" id="pauseScrim" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+  <div class="dlg">
+    <header><span id="pauseTitle">在朝夕里暂停</span><span><kbd>esc</kbd></span></header>
+    <div class="body">
+      <div id="pauseItem" style="font-size:15px;font-weight:500;margin-bottom:6px"></div>
+      <div class="preview" id="pausePrev"></div>
+      <div class="actions"><button class="pill" id="pauseCancel">取消</button><button class="pill pri" id="pauseOk">确认暂停</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"><span id="toastT"></span><button id="toastU">撤销</button></div>
+
+<script>
+(() => {
+let D = null, S = null;
+const TYPES = {
+  due:{n:'有截止',c:'--due',base:10}, do:{n:'要做',c:'--do',base:3}, wait:{n:'等别人',c:'--wait',base:0},
+  decide:{n:'待决定',c:'--decide',base:4}, ai:{n:'交给 AI',c:'--ai',base:2}, think:{n:'想一想',c:'--think',base:-2}
+};
+const TYPE_ORDER = ['due','decide','do','wait','ai','think'];
+const DOMS = ['全部','学校','实习','学习','个人','AI'];
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const WEEK = '日一二三四五六';
+
+/* ---------- server ---------- */
+async function api(path, body){
+  let r;
+  try { r = await fetch(path, body===undefined ? {cache:'no-store'} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); }
+  catch(e){ const x = new Error('NET'); x.net = true; throw x; }
+  const j = await r.json().catch(()=>({ok:false, error:'服务返回看不懂'}));
+  if(!r.ok || j.ok===false) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+function offline(on){
+  $('#offline').hidden = !on; $('#wrap').hidden = on; $('#fab').hidden = on;
+  if(on){ D = null; $('#offline').innerHTML = `<h1>心里有数的本机服务没有在运行</h1>
+    <p>为了不拿旧数据冒充最新，这里先什么都不显示。</p>
+    <p>双击本目录里的 <code>打开心里有数.command</code>，或者在终端里运行 <code>python3 scripts/serve.py</code>，然后刷新这个页面。</p>
+    <p><button class="pill pri" id="retry">再连一次</button></p>`; $('#retry').onclick = load; }
+}
+function setData(j){ D = j.D; S = j.S; offline(false); render(); }
+let loading = false;
+async function load(){
+  if(loading) return; loading = true;
+  try { setData(await api('/api/data')); if(D.refresh && D.refresh.running) pollRefresh(); }
+  catch(e){ if(e.net) offline(true); else toast('读取失败：'+e.message, false, true); }
+  finally { loading = false; }
+}
+async function act(id, action, payload){
+  try { const j = await api('/api/action', {id, action, payload}); setData(j); toast(j.label, true); if(j.D.refresh && j.D.refresh.running) pollRefresh(); return j; }
+  catch(e){ if(e.net) offline(true); else toast(e.message, false, true); return null; }
+}
+async function undo(){
+  try { const j = await api('/api/undo', {}); setData(j); toast(j.label); }
+  catch(e){ if(e.net) offline(true); else toast(e.message, false, true); }
+}
+
+/* ---------- time ---------- */
+const nowHM = () => { const d = new Date(); return pad(d.getHours())+':'+pad(d.getMinutes()); };
+const TODAY = () => D.today;
+const dayDiff = d => Math.round((new Date(d+'T00:00:00') - new Date(TODAY()+'T00:00:00'))/864e5);
+function addDays(iso, n){ const d = new Date(iso+'T00:00:00'); d.setDate(d.getDate()+n); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+function clock(){ const d = new Date(); $('#date').textContent = `${d.getMonth()+1}月${d.getDate()}日 周${WEEK[d.getDay()]} · ${nowHM()}`;
+  if(D && `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}` !== D.today) load(); }
+
+/* ---------- derived ---------- */
+const allItems = () => D.items;
+function score(it){
+  const b = TYPES[it.type]?.base ?? 0;
+  const w = (it.why||[]).reduce((a,s)=>{const m=s.match(/([+−-])(\d+)/); return m? a + (m[1]==='+'?1:-1)*(+m[2]) : a;}, 0);
+  const d = S.dues[it.id] || it.due; let p = 0;
+  if(d){ const days = dayDiff(d); p = days<=1?14: days<=3?10: days<=7?5:2; }
+  return b + w + p;
+}
+const daysLeft = d => dayDiff(d);
+const dueOf = it => S.dues[it.id] || it.due;
+const needsDue = it => it.type==='due' || /截止|日期/.test(it.dueNote||'') || !!it.due;
+function ordered(){
+  const items = allItems().filter(i => !S.dropped[i.id] && !S.done[i.id] && !S.skip[i.id]);
+  const auto = [...items].sort((a,b)=>score(b)-score(a));
+  if(!S.order) return auto;
+  const pos = new Map(S.order.map((id,i)=>[id,i]));
+  return [...items].sort((a,b)=>(pos.has(a.id)?pos.get(a.id):1e3+auto.indexOf(a)) - (pos.has(b.id)?pos.get(b.id):1e3+auto.indexOf(b)));
+}
+const NEXT_N = 3;
+function freeSlots(){
+  // 今天剩下的空档：现在之后、朝夕已有安排之外的整点
+  const now = nowHM(), busy = new Set((D.today_chaoxi||[]).map(s=>(s.time||'').slice(0,2)));
+  const out = [];
+  for(let h=+now.slice(0,2)+1; h<=22 && out.length<3; h++){ if(!busy.has(pad(h))) out.push(pad(h)+':00'); }
+  return out;
+}
+const houseCount = () => D.mismatches.filter(m=>!S.mmDone[m.id]).length + D.tray.length;
+
+/* ---------- render ---------- */
+function render(){
+  if(!D) return;
+  const total = allItems().filter(i=>!S.done[i.id] && !S.skip[i.id]).length; // 放下的也计入，完成的不计
+  const bad = D.sources.filter(x => x.state==='fail' || x.state==='off');
+  const warn = D.sources.filter(x => x.state==='warn');
+  const okS = D.sources.filter(x=>x.state==='ok'||x.state==='warn');
+  const last = okS.map(x=>x.scanned).sort().pop() || '从未';
+  $('#status').innerHTML = `剩 <span class="num2">${total}</span> 件 · 查到 ${esc(last.slice(6) || last)}${bad.length?` · <span class="gap">${bad.map(x=>esc(x.name.replace(/（.*）/,''))).join('、')}没查</span>`:''}${warn.length?` · <span class="gap">${warn.map(x=>esc(x.name.replace(/（.*）/,''))+(x.stale?'偏旧':'读不全')).join('、')}</span>`:''}`;
+  const house = houseCount();
+  $('#houseBadge').innerHTML = house ? `要你处理<b>${house}</b>` : '';
+  $('#houseBadge').hidden = !house;
+  $('#receipt').innerHTML = `<div><b>就这些，没有别的了</b>——在我查过的范围内：${okS.map(x=>esc(x.name.replace(/（.*）/,''))+' '+esc(x.scanned.slice(6))).join(' · ') || '（还没有任何来源扫描成功）'}。${bad.length?`<br><span class="gap">${bad.map(x=>esc(x.name.replace(/（.*）/,''))).join('、')}还没查${bad.some(x=>x.state==='fail')?'（或这次读取失败）':''}，那里可能还有。</span>`:''}${warn.length?`<br><span class="gap">${warn.map(x=>esc(x.name.replace(/（.*）/,''))+'：'+esc(x.note)).join('<br>')}</span>`:''}</div><button class="forgot" id="forgot2">我想起一件不在这里的 →</button>`;
+  $('#forgot2').onclick = ()=>openCap('forgot');
+  renderRefresh(); renderCover(); renderMM(); renderTray(); renderLists(); renderAside(); renderFoot(); clock();
+}
+$('#status').addEventListener('click', ()=>{ const c=$('#cover'); c.hidden=!c.hidden; $('#status').setAttribute('aria-expanded', !c.hidden); if(c.hidden){ openSrc=null; renderCover(); } });
+
+function renderFoot(){
+  $('#foot').innerHTML = `<span>本机服务 · 数据只在这台电脑（~/Library/Application Support/心里有数）</span><span>只有你点按钮时才会写朝夕；不写飞书、不发微信</span>${D.chaoxi_qa?'<span class="gap" style="color:var(--due)">朝夕写入现在指向 QA 隔离目录</span>':''}`;
+}
+function renderRefresh(){
+  const r = D.refresh || {}, b = $('#refresh');
+  b.dataset.busy = r.running ? '1' : '0';
+  const fin = r.finished ? r.finished.slice(11,16) : null;
+  b.textContent = r.running ? '刷新中…' : (fin ? `刷新 · ${fin}` : '刷新');
+  b.title = r.running ? '正在重扫朝夕、录音、学校资料' : '重扫朝夕、录音、学校资料；微信交给每日自动化';
+}
+let pollT = null;
+function pollRefresh(){
+  clearTimeout(pollT);
+  pollT = setTimeout(async ()=>{
+    try { const r = await api('/api/refresh'); if(D) { D.refresh = r; renderRefresh(); }
+      if(r.running) pollRefresh(); else { await load(); if(r.ok===false) toast('刷新时有来源出错，看顶部状态', false, true); }
+    } catch(e){ if(e.net) offline(true); }
+  }, 1500);
+}
+$('#refresh').onclick = async () => {
+  try { const r = await api('/api/refresh', {wechat:true}); D.refresh = r; renderRefresh();
+    const w = r.wechat || {};
+    toast(w.state==='started' ? `朝夕、录音、学校资料几秒内更新；微信刷新已开始，约 ${w.minutes} 分钟` : w.state==='fail' ? `朝夕、录音、学校资料几秒内更新；微信刷新没能启动：${w.note}` : `朝夕、录音、学校资料几秒内更新；${w.note||''}`);
+    pollRefresh();
+  } catch(e){ if(e.net) offline(true); else toast(e.message, false, true); }
+};
+
+function renderCover(){
+  const lab = {ok:'正常',warn:'偏旧',fail:'读取失败',off:'未接入'};
+  $('#cover').innerHTML = D.sources.map(s => `
+    <button class="src" data-src="${s.id}" aria-expanded="${openSrc===s.id}">
+      <span class="n"><span class="dot st-${s.state}"></span>${esc(s.name)}</span>
+      <span class="t">${s.state==='fail'||s.state==='off' ? lab[s.state] : esc(s.scanned)} · ${s.found} 件</span>
+    </button>`).join('');
+  const s = D.sources.find(x => x.id===openSrc);
+  $('#srcdetail').innerHTML = s ? `<div class="srcdetail"><table>
+    <tr><td>状态</td><td><span class="dot st-${s.state}" style="display:inline-block;margin-right:6px"></span>${lab[s.state]}</td></tr>
+    <tr><td>扫描时间</td><td>${esc(s.scanned)}</td></tr><tr><td>覆盖范围</td><td>${esc(s.range)}</td></tr>
+    <tr><td>读了</td><td>${esc(s.read)}</td></tr><tr><td>提出</td><td>${s.found} 件</td></tr>
+    <tr><td>说明</td><td>${esc(s.note)}</td></tr></table></div>` : '';
+}
+let openSrc = null;
+$('#cover').addEventListener('click', e => { const b=e.target.closest('.src'); if(!b) return; openSrc = openSrc===b.dataset.src?null:b.dataset.src; renderCover(); });
+
+function renderMM(){
+  const list = D.mismatches.filter(m => !S.mmDone[m.id]);
+  $('#mmWrap').hidden = !list.length;
+  $('#mm').innerHTML = list.map(m => `<div class="mm"><span class="bar"></span><div>
+    <h3>${esc(m.title)}</h3><p>${esc(m.detail)}</p>
+    <div class="srcs">依据：${(m.srcs||[]).map(esc).join(' · ')}</div>
+    <div class="act"><span>建议：${esc(m.action)}</span>${m.pause?`<button class="link" data-pause="${esc(m.id)}">在朝夕里暂停这几天</button>`:''}<button class="link" data-mm="${esc(m.id)}">知道了</button></div></div></div>`).join('');
+}
+$('#mm').addEventListener('click', e => {
+  const b=e.target.closest('[data-mm]'); if(b){ act(null,'mm_ack',{id:b.dataset.mm}); return; }
+  const p=e.target.closest('[data-pause]'); if(p) openPause(p.dataset.pause);
+});
+let pauseId = null;
+function openPause(id){
+  const m = D.mismatches.find(x=>x.id===id); if(!m) return; pauseId = id;
+  $('#pauseItem').textContent = m.title;
+  $('#pausePrev').textContent = `将调用：朝夕 --change（每项一次）\n` + m.pause.items.map(x=>JSON.stringify({op:'pause_range', target:{item_id:x.item_id}, from:m.pause.from, to:m.pause.to, if_match:'（写入前现查）'},null,1)).join('\n')
+    + `\n\n只暂停 ${m.pause.from} 到 ${m.pause.to}；之后照常。撤销会在朝夕里 resume。`;
+  openDlg('#pauseScrim');
+}
+$('#pauseCancel').onclick = ()=>closeDlg();
+$('#pauseOk').onclick = async ()=>{ const id = pauseId; closeDlg(); $('#pauseOk').disabled = true; await act(null,'pause',{id, confirmed:true}); $('#pauseOk').disabled = false; };
+
+const FOLD = {
+  unsure:{n:'拿不准，请扫一眼', why:'没点名到你，也看不出是否已经做完'},
+  others:{n:'别人的事', why:'待办里 @ 了别人，或者是别人要做的'},
+  past:{n:'已经过去的现场事务', why:'当天已经过去'},
+  rule:{n:'按你定的规则先折叠', why:'你点过“跟我没关系”的同类'},
+  rejected:{n:'你说过不是你的', why:'你点过“不是我的”'}
+};
+let foldOpen = false;
+function renderTray(){
+  const tray = D.tray;
+  $('#tray').innerHTML = tray.length ? tray.map(r => `<div class="cand">
+    <div class="txt">${esc(r.title)}<div class="from">${esc(r.reason)}${r.quote&&r.quote!==r.title?' · “'+esc(r.quote)+'”':''}<br>${esc(r.src)}${r.rec?' 「'+esc(r.rec)+'」':''}</div></div>
+    <div class="ops"><button class="pill pri" data-ok="${esc(r.id)}">入账</button><button class="pill" data-no="${esc(r.id)}">不是我的</button></div></div>`).join('')
+    : `<div class="cand"><div class="txt" style="color:var(--muted)">都处理完了。</div></div>`;
+  const F = D.folded;
+  const n = Object.values(F).reduce((a,v)=>a+v.length,0);
+  const adopted = D.items.filter(i=>!i.id.startsWith('U')).length + D.reads.length;
+  $('#foldLbl').innerHTML = `另外 <b>${n}</b> 条我先替你折叠了（候选共 ${D.candidates_total} 条，已入账 ${adopted}），理由都在这里`;
+  $('#foldBtn').setAttribute('aria-expanded', foldOpen);
+  $('#fgroups').hidden = !foldOpen;
+  $('#fgroups').innerHTML = Object.keys(FOLD).filter(k=>(F[k]||[]).length).map(k => {
+    const rows = F[k];
+    return `<details class="fg ${k}" ${k==='unsure'?'open':''}><summary><b>${FOLD[k].n}</b><span class="c">${rows.length}</span><span style="color:var(--muted);font-size:12px">· ${FOLD[k].why}</span></summary>
+    <ul>${rows.map(r=>`<li title="${esc(r.reason)}"><span class="r">${esc(r.rec)}</span><span>${esc(r.text)}${r.reason?`<span class="why2">${esc(r.reason)}</span>`:''}</span><button class="mini" data-rescue="${esc(r.id)}">这是我的</button></li>`).join('')}</ul></details>`;
+  }).join('');
+}
+$('#foldBtn').addEventListener('click', ()=>{ foldOpen=!foldOpen; renderTray(); });
+$('#tray').addEventListener('click', e => {
+  const ok=e.target.closest('[data-ok]'), no=e.target.closest('[data-no]');
+  if(ok) act(ok.dataset.ok,'accept');
+  if(no) act(no.dataset.no,'reject');
+});
+$('#fgroups').addEventListener('click', e => { const b=e.target.closest('[data-rescue]'); if(b) act(b.dataset.rescue,'rescue'); });
+
+let openRow = null, menuFor = null, skipFor = null;
+function rowHTML(it, draggable, slot){
+  const T = TYPES[it.type] || TYPES.do;
+  const color = T.c;
+  const sc = S.sched[it.id], dr = S.dropped[it.id], dn = S.done[it.id], sk = S.skip[it.id];
+  const d = dueOf(it), dl = d ? daysLeft(d) : null;
+  const sub = [
+    `<span>${T.n}</span>`,
+    `<span class="dom">${esc(it.dom)}</span>`,
+    it.chg ? `<span class="chg">变更 ${esc(it.chg)}</span>` : '',
+    d ? `<span class="${dl<=1?'hot':''}">${dl<0?esc(d.slice(5).replace('-','/'))+' 已过截止':dl===0?'今天截止':dl===1?'明天截止':esc(d.slice(5).replace('-','/'))+' 截止 · 还有 '+dl+' 天'}</span>` : '',
+    it.dueNote && !(dl===0 && /^今天/.test(it.dueNote)) ? `<span>${esc(it.dueNote)}</span>` : '',
+    dr ? `<span>${esc(dr)}</span>` : '',
+    dn ? `<span>完成于 ${esc(dn)}</span>` : '',
+    sk ? `<span>${esc(sk)}</span>` : ''
+  ].join('');
+  const time = sc ? `<span class="time" title="已排进朝夕">${esc(sc.label)}</span>` : (slot && !dn ? `<span class="time sug" title="根据今天的空档建议">${slot}</span>` : '');
+  const ops = sk ? `<button class="mini" data-act="unskip">其实要做</button>`
+    : dn ? `<button class="mini" data-act="reopen">重新打开</button>`
+    : dr ? `<button class="mini" data-act="undrop">拿回来</button>`
+    : `${needsDue(it)&&!d?`<button class="mini" data-act="setdue">补日期</button>`:''}<button class="mini" data-act="sched" data-slot="${slot||''}">${sc?'改时间':'排进朝夕'}</button><button class="mini" data-act="drop">放下</button><button class="mini" data-act="skipmenu">不用做</button>`;
+  return `<li class="row ${dn?'done':''} ${sk?'skipped':''}" data-id="${esc(it.id)}" ${draggable?'draggable="true"':''} style="--c:var(${color})">
+    <div class="rowmain">
+      ${sk?`<span class="check skipmark" aria-hidden="true">–</span>`:`<button class="check" data-act="${dn?'reopen':'done'}" aria-label="${dn?'重新打开':'标为完成'}" title="${dn?'重新打开':'完成'}${it.chaoxi?'（朝夕里同步）':''}">✓</button>`}
+      <div class="body" tabindex="0" role="button" aria-expanded="${openRow===it.id}">
+        <div class="ttl">${esc(it.t)}</div>
+        <div class="sub">${sub}</div>
+      </div>
+      <div class="right">${time}<span class="ops">${ops}</span></div>
+    </div>
+    ${openRow===it.id ? `<div class="detail">
+      <div>来源：${esc(it.src)} · ${esc(it.ref)}</div>
+      ${it.quote?`<blockquote>${esc(it.quote)}</blockquote>`:''}
+      ${(it.history||[]).map(h=>`<div class="hist">${esc(h.at.slice(5,16).replace('T',' '))} 变更：${esc(h.old||'—')} → ${esc(h.new)}（${esc(h.src)}）</div>`).join('')}
+      ${it.why&&it.why.length?`<div class="why"><span style="font-size:12px;color:var(--muted)">为什么排在这里：</span>${it.why.map(w=>`<span class="chip">${esc(w)}</span>`).join('')}<span class="chip">类型 ${T.base>=0?'+':'−'}${Math.abs(T.base)}</span></div>`:''}
+    </div>`:''}
+    ${menuFor===it.id ? dropMenu(it) : ''}
+    ${skipFor===it.id ? skipMenu(it) : ''}
+  </li>`;
+}
+function skipMenu(it){
+  const opts = [['跟我没关系','以后同一来源的同类事会先折叠，并写明理由'],['不用做了','取消了 / 过时了 / 已经不需要'],['别人做了','有人已经处理，不算我完成']];
+  return `<div class="menu" role="menu"><div class="h">不用做——和“做完了”分开记</div>${opts.map(([o,d])=>`<button role="menuitem" data-skip="${o}">${o}<div style="font-size:11.5px;color:var(--muted)">${d}</div></button>`).join('')}</div>`;
+}
+function dropMenu(it){
+  const opts = it.type==='wait' ? ['对方回复时','3 天后追问','周日回看'] : it.type==='think' ? ['周日回看','下次打开“学习”时','一周后'] : it.type==='decide' ? ['周五前决定','考完试再决定','周日回看'] : ['截止前 1 天','明早','周日回看','一周后'];
+  return `<div class="menu" role="menu"><div class="h">放下，等到……再出现</div>${opts.map(o=>`<button role="menuitem" data-drop="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+}
+
+function renderLists(){
+  const ord = ordered();
+  const next = ord.slice(0, NEXT_N);
+  const inNext = new Set(next.map(i=>i.id));
+  $('#nextC').textContent = next.length;
+  const slots = freeSlots();
+  let si=0; $('#next').innerHTML = next.length ? next.map(i=>rowHTML(i,true, (dueOf(i) && daysLeft(dueOf(i))<=0) ? null : slots[si++])).join('') : '<li class="row"><div class="rowmain" style="color:var(--muted)">没有待做的了。</div></li>';
+  const dueAll = ord.filter(i=>!inNext.has(i.id) && needsDue(i));
+  const known = dueAll.filter(i=>dueOf(i)).sort((a,b)=>dueOf(a).localeCompare(dueOf(b)));
+  const unknown = dueAll.filter(i=>!dueOf(i));
+  const nextUnknown = next.filter(i=>needsDue(i) && !dueOf(i)).length;
+  $('#dueC').textContent = dueAll.length;
+  $('#due').innerHTML = (known.length?`<ul class="list">${known.map(i=>rowHTML(i,false)).join('')}</ul>`:'<p style="font-size:13px;color:var(--muted);margin:8px 0">这几天还没有一个确定的截止日期。</p>')
+    + (unknown.length||nextUnknown ? `<div class="subh">${unknown.length+nextUnknown} 件不知道截止日期，补上才排得准${nextUnknown?`（含“今天先做”里的 ${nextUnknown} 件）`:''}</div><ul class="list">${unknown.map(i=>rowHTML(i,false)).join('')}</ul>` : '');
+  const shown = new Set([...inNext, ...dueAll.map(i=>i.id)]);
+  const rest = ord.filter(i=>!shown.has(i.id));
+  $('#restC').textContent = rest.length;
+  $('#rest').innerHTML = DOMS.slice(1).map(d => {
+    const g = rest.filter(i=>i.dom===d); if(!g.length) return '';
+    return `<div class="domh">${d}<span class="c">${g.length}</span></div><ul class="list">${g.map(i=>rowHTML(i,false)).join('')}</ul>`;
+  }).join('');
+  const sk = allItems().filter(i=>S.skip[i.id]);
+  $('#secSkip').hidden = !sk.length; $('#skipC').textContent = sk.length;
+  $('#skipList').innerHTML = sk.map(i=>rowHTML(i,false)).join('');
+  const today = new Set(S.doneToday||[]);
+  const done = allItems().filter(i=>S.done[i.id] && !S.skip[i.id] && today.has(i.id));
+  $('#secDone').hidden = !done.length;
+  $('#doneC').textContent = done.length;
+  $('#doneList').innerHTML = done.map(i=>rowHTML(i,false)).join('');
+  const dropped = allItems().filter(i=>S.dropped[i.id] && !S.done[i.id] && !S.skip[i.id]);
+  $('#secDrop').hidden = !dropped.length;
+  $('#dropC').textContent = dropped.length;
+  $('#dropped').innerHTML = dropped.map(i=>rowHTML(i,false)).join('');
+  $('#houseC').textContent = houseCount();
+}
+
+document.querySelector('main').addEventListener('click', e => {
+  const row = e.target.closest('.row'); if(!row || !row.dataset.id || !row.closest('#next,#due,#rest,#dropped,#doneList,#skipList')) return;
+  const id = row.dataset.id;
+  const a = e.target.closest('[data-act]'), d = e.target.closest('[data-drop]'), k = e.target.closest('[data-skip]');
+  if(k){ skipFor=null; act(id,'skip',{why:k.dataset.skip}); return; }
+  if(d){ menuFor=null; act(id,'drop',{cond:d.dataset.drop}); return; }
+  if(a){
+    const t = a.dataset.act;
+    if(t==='drop'){ menuFor = menuFor===id?null:id; skipFor=null; renderLists(); return; }
+    if(t==='skipmenu'){ skipFor = skipFor===id?null:id; menuFor=null; renderLists(); return; }
+    if(t==='unskip'){ act(id,'unskip'); return; }
+    if(t==='done'){ a.disabled = true; act(id,'done'); return; }
+    if(t==='reopen'){ a.disabled = true; act(id,'reopen'); return; }
+    if(t==='undrop'){ act(id,'undrop'); return; }
+    if(t==='sched'){ openSched(id, a.dataset.slot); return; }
+    if(t==='setdue'){ const box=a.parentElement; box.innerHTML = `<input type="date" class="dueinput" value="${addDays(TODAY(),3)}" min="${TODAY()}" aria-label="截止日期"><button class="mini" data-act="savedue">好</button>`; box.querySelector('input').focus(); return; }
+    if(t==='savedue'){ const v=a.parentElement.querySelector('input').value; if(v) act(id,'setdue',{date:v}); return; }
+  }
+  if(e.target.closest('.body')){ openRow = openRow===id?null:id; menuFor=null; renderLists(); }
+});
+document.querySelector('main').addEventListener('keydown', e => {
+  if((e.key==='Enter'||e.key===' ') && e.target.classList.contains('body')){ e.preventDefault(); e.target.click(); }
+});
+document.addEventListener('click', e => { if((menuFor||skipFor) && !e.target.closest('.menu') && !e.target.closest('[data-act="drop"],[data-act="skipmenu"]')){ menuFor=null; skipFor=null; renderLists(); }});
+
+/* drag reorder within 今天先做 */
+let dragId = null;
+document.addEventListener('dragstart', e => { const r=e.target.closest('.row[draggable]'); if(!r) return; dragId=r.dataset.id; r.classList.add('dragging'); e.dataTransfer.effectAllowed='move'; });
+document.addEventListener('dragend', e => { document.querySelectorAll('.row').forEach(r=>r.classList.remove('dragging','over')); dragId=null; });
+$('#next').addEventListener('dragover', e => { if(!dragId) return; e.preventDefault(); document.querySelectorAll('#next .row').forEach(r=>r.classList.remove('over')); const r=e.target.closest('.row'); if(r) r.classList.add('over'); });
+$('#next').addEventListener('drop', e => {
+  e.preventDefault(); const r=e.target.closest('.row'); if(!r||!dragId||r.dataset.id===dragId) return;
+  const ids = ordered().map(i=>i.id); ids.splice(ids.indexOf(dragId),1); ids.splice(ids.indexOf(r.dataset.id),0,dragId);
+  act(null,'order',{ids});
+});
+
+function renderAside(){
+  const now = nowHM();
+  const tl = D.today_chaoxi || [];
+  let html='', placed=false;
+  if(!D.chaoxi_today_ok) html = `<li style="display:block;color:var(--muted)">今天的朝夕日程还没读到（看顶部朝夕的状态）。</li>`;
+  for(const s of tl){
+    if(!placed && (s.time||'99') > now){ html += `<li style="display:block;padding:0"><div class="nowline"></div></li>`; placed=true; }
+    html += `<li class="${s.stale?'stale':''} ${s.tentative||s.pending?'tent':''}"><span class="tm">${esc(s.time||'')}</span><span><span class="tt">${esc(s.title)}${s.pending?' <small>已排·刷新中</small>':s.tentative?' <small>暂定</small>':''}</span>${s.stale?'<span class="flag">对不上</span>':''}</span></li>`;
+  }
+  if(!placed && D.chaoxi_today_ok) html += `<li style="display:block;padding:0"><div class="nowline"></div></li>`;
+  $('#tl').innerHTML = html;
+  $('#tlHint').textContent = D.chaoxi_qa ? '读回 · 写入指向 QA' : '从朝夕读回';
+  const opp = D.reads.filter(r=>r.kind==='opp'), learn = D.reads.filter(r=>r.kind==='learn');
+  $('#readC').textContent = D.reads.length;
+  $('#reads').innerHTML = !D.reads.length ? `<div class="rd" style="border:0"><span></span><div class="w">还没有待读（微信接通、AI 抽取跑过之后会出现）。</div></div>` :
+    `<div class="rdh"><span>机会 · 人</span><span>当天出现，看窗口期</span></div>` +
+    opp.map(r=>`<div class="rd"><span class="bar" style="background:var(--opp)"></span><div>${esc(r.t)}<div class="w">${r.window?'窗口：'+esc(r.window)+' · ':''}${esc(r.where)}</div></div></div>`).join('') +
+    `<div class="rdh"><span>学东西</span><span>攒到周日一起看</span></div>` +
+    learn.map(r=>`<div class="rd"><span class="bar" style="background:var(--learn)"></span><div>${esc(r.t)}<div class="w">${esc(r.where)}</div></div></div>`).join('');
+}
+
+/* ---------- schedule dialog ---------- */
+let schId = null, schRid = null;
+function fillDays(){
+  const t = TODAY(), names = ['今天','明天','后天'];
+  $('#schDate').innerHTML = Array.from({length:7},(_,i)=>{ const d = addDays(t,i), w = WEEK[new Date(d+'T00:00:00').getDay()];
+    return `<option value="${d}">${names[i]||'周'+w} · ${d.slice(5).replace('-','/')}</option>`; }).join('') + `<option value="">不定日期（进朝夕清单）</option>`;
+}
+function stampNow(){ const d=new Date(); return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
+function openSched(id, slot){
+  schId=id; schRid = `xlys-${id}-${stampNow()}`; fillDays();
+  const sc = S.sched[id];
+  if(sc){ $('#schDate').value = sc.date||''; if(sc.time){ $('#schTime').value = sc.time; $('#schNoTime').checked=false; } else $('#schNoTime').checked = true; }
+  else if(slot && /^\d\d:\d\d$/.test(slot)){ $('#schTime').value=slot; $('#schDate').value=TODAY(); $('#schNoTime').checked=false; }
+  else { const f = freeSlots(); $('#schNoTime').checked=false; if(f.length){ $('#schDate').value=TODAY(); $('#schTime').value=f[0]; } else { $('#schDate').value=addDays(TODAY(),1); $('#schTime').value='18:00'; } }
+  const it=allItems().find(i=>i.id===id); $('#schItem').textContent=it.t;
+  $('#schTitle').textContent = sc ? '改朝夕里的时间' : '排进朝夕';
+  updPrev(); openDlg('#schScrim'); $('#schDate').focus();
+}
+function schVals(){ const date = $('#schDate').value || null, nt = $('#schNoTime').checked || !date; return {date, time: nt?null:$('#schTime').value, duration: nt?0:+$('#schDur').value}; }
+function updPrev(){
+  const it = allItems().find(i=>i.id===schId); if(!it) return;
+  const v = schVals(); $('#schTime').disabled = !v.date || $('#schNoTime').checked;
+  const sc = S.sched[schId];
+  let txt;
+  if(sc){ txt = `将调用：朝夕 --change（op=update，带 if_match）\n${JSON.stringify({fields:{date:v.date, time:v.time, duration_minutes:v.duration}},null,1)}\n\n朝夕返回冲突时不会改本地，会提示你去朝夕看。`; }
+  else {
+    const p = {request_id:schRid, title:it.t, source:'cli', repeat_rule:'none', note:it.capNote};
+    if(v.date){ p.date=v.date; if(v.time){ p.time=v.time; if(v.duration) p.duration_minutes=v.duration; } }
+    txt = `将调用：朝夕 --capture\n${JSON.stringify(p,null,1)}\n\n写入后核对回执 created + saved:true 才算排上。`;
+  }
+  $('#schPrev').textContent = txt;
+  $('#schOk').textContent = (sc ? '改朝夕里的时间' : '写入朝夕') + (D.chaoxi_qa ? '（QA 隔离）' : '');
+}
+['#schDate','#schTime','#schDur','#schNoTime'].forEach(s=>$(s).addEventListener('input',updPrev));
+$('#schCancel').onclick = ()=>closeDlg();
+$('#schOk').onclick = async () => {
+  const v = schVals(), id = schId; $('#schOk').disabled = true; $('#schOk').textContent = '正在写入朝夕…';
+  const j = await act(id,'schedule',{...v, request_id: S.sched[id] ? undefined : schRid});
+  $('#schOk').disabled = false;
+  if(j) closeDlg(); else updPrev();
+};
+
+/* ---------- capture / forgot dialog ---------- */
+let capMode = 'add';
+function openCap(mode){
+  capMode = mode; $('#capTitle').textContent = mode==='forgot' ? '我想起一件不在这里的' : '记一件事';
+  $('#capIn').value=''; $('#steps').hidden=true; $('#steps').innerHTML=''; $('#capRes').innerHTML='';
+  $('#capIn').placeholder = mode==='forgot' ? '说一句，我先去各个来源查一遍，告诉你是我漏了还是本来就没有' : '一句话，比如：周三前问助教实验 2 的字段';
+  openDlg('#capScrim'); $('#capIn').focus();
+}
+$('#openCap').onclick = ()=>openCap('add');
+$('#fab').onclick = ()=>openCap('forgot');
+document.addEventListener('keydown', e => {
+  if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); openCap('add'); }
+  if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z' && !e.target.closest('input')){ e.preventDefault(); undo(); }
+  if(e.key==='Escape') closeDlg();
+});
+let capBusy=false;
+$('#capIn').addEventListener('keydown', async e => {
+  if(e.key!=='Enter' || capBusy) return;
+  const q = $('#capIn').value.trim(); if(!q) return;
+  if(capMode==='add'){ $('#capRes').innerHTML=''; showTypePick(q, null, null); return; }
+  capBusy=true; $('#capRes').innerHTML='';
+  let r;
+  try { r = await api('/api/forgot', {q}); } catch(err){ capBusy=false; if(err.net) offline(true); else $('#capRes').innerHTML = `<div class="result">${esc(err.message)}</div>`; return; }
+  $('#steps').hidden=false; $('#steps').innerHTML = r.steps.map(s=>`<li><span class="s">·</span>查${esc(s.name)}<span style="margin-left:auto;font-family:var(--mono);font-size:11.5px">${esc(s.note)}</span></li>`).join('');
+  const lis = [...$('#steps').children];
+  for(let i=0;i<lis.length;i++){ await new Promise(res=>setTimeout(res,120)); lis[i].classList.add('done'); lis[i].querySelector('.s').textContent = r.steps[i].ok?'✓':'–'; }
+  const hit = r.hit;
+  if(hit && !hit.sure){
+    $('#capRes').innerHTML = `<div class="result"><b>可能是这条</b>，但只对上一个词，我不敢替你认：<br>“${esc(hit.show)}”（${esc(hit.ref||hit.src||'')}）<div class="actions" style="justify-content:flex-start"><button class="pill pri" id="isIt">是这条</button><button class="pill" id="notIt">不是，是新的一件</button></div></div>`;
+    $('#isIt').onclick=()=>{ $('#capRes').innerHTML=''; showHit(q,hit,r); };
+    $('#notIt').onclick=()=>{ $('#capRes').innerHTML=''; showHit(q,null,r); };
+    capBusy=false; return;
+  }
+  showHit(q,hit,r); capBusy=false;
+});
+function showHit(q,hit,r){
+  let msg;
+  if(hit && hit.where==='ledger'){ $('#capRes').innerHTML = `<div class="result"><b>它已经在这里了</b>：“${esc(hit.show)}”${S.dropped[hit.id]?'（在“放下了”里）':S.done[hit.id]?'（已经完成）':S.skip[hit.id]?'（在“不用做”里）':''}。不算漏网。</div>`; return; }
+  if(hit && hit.where==='tray'){ $('#capRes').innerHTML = `<div class="result"><b>它在“要你处理一下”里，等你确认</b>：“${esc(hit.show)}”。不算漏网，去下面点“入账”就行。</div>`; return; }
+  if(hit){
+    msg = `<b>来源里有，是我漏了。</b>在${esc(hit.ref||hit.src)}里找到：“${esc(hit.show)}”${hit.where==='fold'?`，我之前把它放在“${esc((FOLD[hit.grp]||{}).n||'折叠')}”`:''}。<br><span style="color:var(--muted);font-size:12.5px">记一次“来源有、我漏了”——这是要修的 bug。</span>`;
+  } else {
+    msg = `<b>我查过的来源里都没有这件事</b>，不算漏网，是新的一件。${r.unchecked.length?`<br><span style="color:var(--muted);font-size:12.5px">注意：${esc(r.unchecked.join('、'))}没查，它也可能在那里。</span>`:''}`;
+  }
+  $('#capRes').innerHTML = `<div class="result">${msg}</div>`;
+  showTypePick(q, hit, hit ? 'source' : 'none');
+}
+function showTypePick(q, hit, miss){
+  const div = document.createElement('div');
+  let sel = /前|截止|考|交/.test(q)?'due': /等|回复/.test(q)?'wait': /要不要|是否|决定/.test(q)?'decide':'do';
+  const dom = /实验|考|课|论文|助教|老师/.test(q)?'学校': /实习|上班|报销/.test(q)?'实习': /AI|Claude|Codex|agent/i.test(q)?'AI':'个人';
+  div.innerHTML = `<div class="typepick" id="tp">${TYPE_ORDER.map(t=>`<button data-t="${t}" aria-pressed="${t===sel}"><span class="dot" style="background:var(${TYPES[t].c})"></span>${TYPES[t].n}</button>`).join('')}</div>
+    <div class="actions"><span style="flex:1;font-size:12px;color:var(--muted);align-self:center">领域：${dom}（猜的，之后可改）</span><button class="pill" id="capX">算了</button><button class="pill pri" id="capOk">入账</button></div>`;
+  $('#capRes').appendChild(div);
+  div.querySelector('#tp').onclick = e => { const b=e.target.closest('[data-t]'); if(!b) return; sel=b.dataset.t; div.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed', x===b)); };
+  div.querySelector('#capX').onclick = closeDlg;
+  div.querySelector('#capOk').onclick = () => {
+    closeDlg();
+    act(null,'add',{title:q, type:sel, dom, miss: capMode==='forgot' ? miss : null, hit: hit ? {id:hit.id, where:hit.where, ref:hit.ref, text:hit.text} : null});
+  };
+  if(capMode==='add') div.querySelector('#capOk').focus();
+}
+
+/* ---------- dialogs / toast ---------- */
+let lastFocus=null;
+function openDlg(sel){ lastFocus=document.activeElement; document.querySelectorAll('.scrim').forEach(s=>s.classList.remove('on')); $(sel).classList.add('on'); }
+function closeDlg(){ const was=document.querySelector('.scrim.on'); document.querySelectorAll('.scrim').forEach(s=>s.classList.remove('on')); if(was && lastFocus) lastFocus.focus?.(); }
+document.querySelectorAll('.scrim').forEach(s=>s.addEventListener('mousedown', e=>{ if(e.target===s) closeDlg(); }));
+let tt;
+function toast(t, canUndo, err){
+  $('#toastT').textContent=t; $('#toastU').hidden = !canUndo; $('#toast').classList.toggle('err', !!err);
+  $('#toast').classList.add('on'); clearTimeout(tt); tt=setTimeout(()=>$('#toast').classList.remove('on'), err?7000:4800);
+}
+$('#toastU').onclick = undo;
+$('#theme').onclick = () => { const r=document.documentElement; const dark = r.dataset.theme ? r.dataset.theme==='dark' : matchMedia('(prefers-color-scheme: dark)').matches; r.dataset.theme = dark?'light':'dark'; };
+
+setInterval(()=>{ if(D){ clock(); renderAside(); } }, 30000);
+setInterval(()=>{ if(!document.querySelector('.scrim.on') && !(document.activeElement && document.activeElement.matches('input')) && !menuFor && !skipFor) load(); }, 5*60000);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) load(); });
+load();
+})();
+</script>
+</body>
+</html>

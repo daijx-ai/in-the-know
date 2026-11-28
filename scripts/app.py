@@ -1,0 +1,776 @@
+"""心里有数 · 服务端逻辑：生成页面数据、处理动作、写朝夕、漏网核查、刷新。
+
+serve.py 只做 HTTP；这里的函数都可以在测试里直接调用（XLYS_DATA_DIR 指向临时目录）。
+"""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import json
+import math
+import os
+import random
+import string
+import subprocess
+import sys
+import fcntl
+import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xlys  # noqa: E402
+
+SCRIPTS = Path(__file__).resolve().parent
+UNDO_MAX = 50
+SRC_SHORT = {"chaoxi": "朝夕", "minutes": "录音", "files": "学校资料目录", "wechat": "微信", "mail": "邮箱", "assistant": "助理目录", "xxt": "学习通", "manual": "随手记"}
+class _Lock:
+    """进程内可重入，再加一把跨进程的文件锁：每日扫描里跑的 settle.py 和本地服务是两个进程，都会读改写 state.json。"""
+
+    def __init__(self):
+        self._t, self._n, self._fh = threading.RLock(), 0, None
+
+    def __enter__(self):
+        self._t.acquire()
+        if self._n == 0:
+            try:
+                self._fh = open(xlys.path(".lock"), "w")
+                fcntl.flock(self._fh, fcntl.LOCK_EX)
+            except OSError:
+                self._fh = None   # 锁文件建不了就退回只有进程内的锁
+        self._n += 1
+        return self
+
+    def __exit__(self, *exc):
+        self._n -= 1
+        if self._n == 0 and self._fh:
+            try:
+                fcntl.flock(self._fh, fcntl.LOCK_UN)
+            finally:
+                self._fh.close()
+                self._fh = None
+        self._t.release()
+
+
+LOCK = _Lock()
+
+
+# ---------------------------------------------------------------- state
+def blank_state() -> dict:
+    return {"version": 1, "done": {}, "reopened": {}, "skip": {}, "dropped": {}, "sched": {}, "dues": {}, "order": None,
+            "accepted": {}, "rejected": {}, "rescued": {}, "rules": [], "misses": [], "mm_ack": {}, "added": {},
+            "paused": {}, "chaoxi_log": [], "auto": {}, "kept": {}}
+
+
+def load_state() -> dict:
+    s = xlys.read_json(xlys.path("state.json")) or {}
+    b = blank_state()
+    b.update(s)
+    return b
+
+
+def save_state(s: dict) -> None:
+    xlys.write_json(xlys.path("state.json"), s)
+
+
+def load_undo() -> list:
+    return xlys.read_json(xlys.path("undo.json")) or []
+
+
+def save_undo(u: list) -> None:
+    xlys.write_json(xlys.path("undo.json"), u[-UNDO_MAX:])
+
+
+def load_ledger() -> dict:
+    led = xlys.read_json(xlys.path("ledger.json")) or {}
+    led.setdefault("items", {})
+    led.setdefault("links", {})
+    led.setdefault("mismatches", {})
+    return led
+
+
+def rid(prefix: str) -> str:
+    return f"{prefix}-{xlys.stamp()}-{''.join(random.choices(string.ascii_lowercase + string.digits, k=5))}"
+
+
+# ---------------------------------------------------------------- helpers
+def day_label(date: str | None, today: dt.date) -> str:
+    if not date:
+        return "不定日期"
+    d = dt.date.fromisoformat(date)
+    n = (d - today).days
+    return {0: "今天", 1: "明天", 2: "后天"}.get(n, f"{d.month}/{d.day}")
+
+
+def all_items(led: dict, st: dict) -> dict:
+    items = {k: dict(v) for k, v in led.get("items", {}).items()}
+    for k, v in st.get("added", {}).items():
+        items[k] = dict(v)
+    return items
+
+
+def is_done(it: dict, st: dict, led: dict) -> tuple[bool, str | None]:
+    iid = it["id"]
+    if iid in st["done"]:
+        return True, st["done"][iid].get("at")
+    if iid in st.get("auto", {}):   # 有证据、被自动了结的（scripts/settle.py）：和完成同义，可 reopen
+        return True, st["auto"][iid].get("at")
+    sc = st["sched"].get(iid)
+    if sc:
+        link = led.get("links", {}).get(sc.get("request_id"))
+        if link and link.get("completed"):
+            return True, None
+    if it.get("src_done"):
+        ro = st["reopened"].get(iid)
+        if ro and (it.get("last_seen") or "") <= ro:
+            return False, None
+        return True, None
+    return False, None
+
+
+def latest_raw(source: str) -> dict | None:
+    d = xlys.path("raw", source, "x").parent
+    files = sorted(f for f in d.glob("2*.json"))
+    return xlys.read_json(files[-1]) if files else None
+
+
+def chaoxi_link(it: dict, st: dict) -> dict | None:
+    """这件挂念在朝夕里对应哪条：来源是朝夕清单，或者排进过朝夕。"""
+    sc = st["sched"].get(it["id"])
+    if sc and sc.get("request_id"):
+        return {"target": {"capture_request_id": sc["request_id"]}, "kind": "captured", "date": sc.get("date")}
+    cx = it.get("chaoxi")
+    if cx and cx.get("item_id"):
+        return {"target": {"item_id": cx["item_id"]}, "kind": cx.get("kind", "checklist"), "item_id": cx["item_id"],
+                "date": cx.get("date") or (it.get("due") if cx.get("kind") == "schedule" else None)}
+    return None
+
+
+# ---------------------------------------------------------------- view
+def build_view() -> dict:
+    cfg = xlys.load_config()
+    led = load_ledger()
+    st = load_state()
+    at = xlys.now()
+    today = at.date()
+    items = all_items(led, st)
+    scanlog = xlys.read_jsonl(xlys.path("scanlog.jsonl"))
+    sources = xlys.source_status(scanlog, cfg, at)
+
+    page_items, reads, tray, folded = [], [], [], {k: [] for k in xlys.FOLD_GROUPS}
+    done_map, done_today = {}, []
+    for it in sorted(items.values(), key=lambda x: x.get("first_seen") or ""):
+        if it.get("source") == "manual":
+            b, reason = ("read" if it["type"].startswith("read_") else "ledger"), "你自己记的"
+        else:
+            b, reason = xlys.bucket(it, st)
+        src = SRC_SHORT.get(it["source"], it["source"])
+        extra = [r for r in it.get("refs", []) if r.get("source") != it["source"]]
+        if b == "ledger":
+            why = list(it.get("why") or [])
+            if it.get("change") and not any("变更" in w for w in why):
+                why.append("变更 +4")
+            if it.get("mention") and not any("点名" in w for w in why):
+                why.append("点名 +4")
+            ref = it.get("source_ref") or ""
+            if it["source"] == "minutes" and it.get("rec"):
+                ref = f"「{it['rec']}」"
+            elif it["source"] == "chaoxi":
+                ref = "朝夕清单"
+            if extra:
+                src += " + " + " + ".join(sorted({SRC_SHORT.get(r["source"], r["source"]) for r in extra}))
+                ref += " · " + " · ".join(r["source_ref"] for r in extra)
+            done, when = is_done(it, st, led)
+            pi = {"id": it["id"], "t": it["title"], "type": it["type"], "dom": it.get("dom") or "个人",
+                  "due": it.get("due"), "chg": it.get("change"), "dueNote": it.get("due_note") or "", "why": why,
+                  "src": src, "ref": ref, "quote": it.get("quote") or "", "history": it.get("history") or [],
+                  "chaoxi": bool(chaoxi_link(it, st)), "reason": reason,
+                  "capNote": f"来自心里有数 · {SRC_SHORT.get(it.get('source'), '')}"}
+            page_items.append(pi)
+            if done:
+                t = xlys.parse_time(when) if when else None
+                done_map[it["id"]] = t.strftime("%H:%M") if t else "朝夕里已勾"
+                if t and t.date() == today:
+                    done_today.append(it["id"])
+        elif b == "read":
+            reads.append({"id": it["id"], "kind": "opp" if it["type"] == "read_opp" else "learn", "t": it["title"],
+                          "where": it.get("source_ref") or "", "src": src,
+                          "window": it.get("due_note") or (it["due"][5:].replace("-", "/") if it.get("due") else "")})
+        elif b == "tray":
+            tray.append({"id": it["id"], "title": it["title"], "rec": it.get("rec") or it.get("source_ref"),
+                         "src": src, "reason": reason, "quote": it.get("quote") or ""})
+        else:
+            g = b.split(":", 1)[1]
+            folded[g].append({"id": it["id"], "rec": it.get("rec") or it.get("source_ref") or src, "text": it["title"],
+                              "reason": reason, "src": src})
+
+    # 朝夕今天
+    raw = latest_raw("chaoxi")
+    days = (raw or {}).get("days", [])
+    whereabouts = led.get("whereabouts") or cfg.get("whereabouts")
+    mms = xlys.routine_conflicts(days, whereabouts, cfg.get("routine_conflicts", {}))
+    mms += xlys.due_conflicts([items[k] for k in items if not k.startswith("U")])
+    mms += [m for m in led.get("mismatches", {}).values() if not m.get("resolved")]
+    stale_titles = set()
+    for m in mms:
+        if m.get("kind") == "routine" and m["id"] not in st["mm_ack"] and m["id"] not in st["paused"]:
+            stale_titles |= set(m.get("titles", []))
+    mismatches = [m for m in mms if m["id"] not in st["mm_ack"]]
+    today_s = today.isoformat()
+    tl = []
+    seen_crid = set()
+    for d in days:
+        if d.get("date") != today_s:
+            continue
+        for s in d.get("schedule", []):
+            if s.get("capture_request_id"):
+                seen_crid.add(s["capture_request_id"])
+            tl.append({"time": s.get("time"), "title": s.get("title"), "tentative": s.get("tentative"),
+                       "completed": s.get("completed"), "stale": s.get("title") in stale_titles})
+    for iid, sc in st["sched"].items():
+        if sc.get("date") == today_s and sc.get("time") and sc.get("request_id") not in seen_crid and iid in items:
+            tl.append({"time": sc["time"], "title": items[iid]["title"], "pending": True})
+    tl.sort(key=lambda x: x.get("time") or "99")
+    chaoxi_day_ok = any(d.get("date") == today_s for d in days)
+
+    n_cands = sum(1 for it in items.values() if it.get("source") != "manual")
+    n_folded = sum(len(v) for v in folded.values())
+    misses = {"source": sum(1 for m in st["misses"] if m.get("result") == "source"),
+              "none": sum(1 for m in st["misses"] if m.get("result") == "none")}
+    D = {"now": xlys.iso(at), "today": today_s, "sources": sources, "items": page_items, "reads": reads, "tray": tray,
+         "folded": folded, "candidates_total": n_cands, "candidates_folded": n_folded,
+         "mismatches": mismatches, "today_chaoxi": tl, "chaoxi_today_ok": chaoxi_day_ok,
+         "refresh": refresh_status(), "automation": bool(cfg.get("automation_id")),
+         "automation_minutes": cfg.get("automation_minutes", 15), "ledger_updated": led.get("updated"),
+         "chaoxi_qa": bool(cfg.get("chaoxi_args"))}
+    S = {"order": st.get("order"), "dropped": {k: v["cond"] for k, v in st["dropped"].items()},
+         "sched": {k: {"label": v["label"], "date": v.get("date"), "time": v.get("time"), "duration": v.get("duration")}
+                   for k, v in st["sched"].items()},
+         "done": done_map, "doneToday": done_today, "skip": {k: v["why"] for k, v in st["skip"].items()},
+         "dues": dict(st["dues"]), "mmDone": {k: 1 for k in st["mm_ack"]}, "misses": misses,
+         "undo": len(load_undo()), "undoLabel": (load_undo() or [{}])[-1].get("label")}
+    return {"D": D, "S": S}
+
+
+# ---------------------------------------------------------------- 朝夕
+class ChaoxiError(Exception):
+    pass
+
+
+def chaoxi_run(mode: str, payload: dict, cfg: dict | None = None) -> dict:
+    cfg = cfg or xlys.load_config()
+    cmd = [cfg["chaoxi_bin"], mode, *cfg.get("chaoxi_args", [])]
+    try:
+        p = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        raise ChaoxiError(f"调用朝夕失败：{e}")
+    try:
+        r = json.loads(p.stdout.strip())
+    except json.JSONDecodeError:
+        raise ChaoxiError(f"朝夕返回看不懂：{(p.stdout or p.stderr)[:200]}")
+    return r
+
+
+def chaoxi_query(frm: str, to: str, cfg: dict | None = None) -> dict:
+    r = chaoxi_run("--query", {"from": frm, "to": to}, cfg)
+    if not r.get("ok"):
+        raise ChaoxiError(r.get("error") or "朝夕查询失败")
+    return r
+
+
+def chaoxi_locate(link: dict, cfg: dict) -> dict | None:
+    """用最新的 --query 找到对应条目，拿当前 revision / occurrence_id。"""
+    today = xlys.now().date()
+    frm = link.get("date") or today.isoformat()
+    try:
+        d0 = min(dt.date.fromisoformat(frm), today)
+    except ValueError:
+        d0 = today
+    q = chaoxi_query(d0.isoformat(), (d0 + dt.timedelta(days=30)).isoformat(), cfg)
+    tgt = link["target"]
+    for c in q.get("checklist", []):
+        if c.get("id") == tgt.get("item_id") or (tgt.get("capture_request_id") and c.get("capture_request_id") == tgt["capture_request_id"]):
+            return {"revision": c.get("revision"), "item_id": c["id"], "completed": c.get("completed"), "repeat": "none"}
+    for d in q.get("days", []):
+        for s in d.get("schedule", []):
+            if s.get("id") == tgt.get("item_id") or (tgt.get("capture_request_id") and s.get("capture_request_id") == tgt["capture_request_id"]):
+                return {"revision": s.get("revision"), "item_id": s["id"], "occurrence_id": s.get("occurrence_id"),
+                        "completed": s.get("completed"), "repeat": s.get("repeat_rule"), "date": d["date"],
+                        "time": s.get("time"), "duration": s.get("duration_minutes")}
+    return None
+
+
+def chaoxi_change(op: str, link: dict, extra: dict | None = None, cfg: dict | None = None) -> dict:
+    cfg = cfg or xlys.load_config()
+    loc = chaoxi_locate(link, cfg)
+    if not loc:
+        raise ChaoxiError("朝夕里找不到这一条（可能已被删除或改过）。本地没有改动。")
+    if op == "complete" and loc.get("completed") or op == "reopen" and loc.get("completed") is False:
+        return {"skipped": True, "loc": loc, "receipt": {}, "payload": {}}
+    target = dict(link["target"])
+    # 日程（不论是否重复）的完成／重开都要用 occurrence_id：真实朝夕对带日期的一次性事项用 item_id 会回 invalid（11-25 实测）
+    if loc.get("occurrence_id") and op in ("complete", "reopen"):
+        target = {"occurrence_id": loc["occurrence_id"]}
+    payload = {"request_id": rid("xlys-chg"), "op": op, "target": target, "source": "cli"}
+    if loc.get("revision"):
+        payload["if_match"] = loc["revision"]
+    payload.update(extra or {})
+    r = chaoxi_run("--change", payload, cfg)
+    check_receipt(r, "change")
+    return {"receipt": r, "payload": payload, "loc": loc}
+
+
+def check_receipt(r: dict, kind: str) -> None:
+    status = r.get("status")
+    if status == "conflict":
+        raise ChaoxiError("朝夕里这一条刚被改过，或者窗口里正在编辑它。请去朝夕看一眼再试。本地没有改动。")
+    if status == "forbidden":
+        raise ChaoxiError("这条是飞书同步来的，朝夕不允许改。本地没有改动。")
+    ok = r.get("ok") and r.get("saved") is True
+    if kind == "capture":
+        # 真实朝夕的新建回执是 ok + status=created，不带 saved 字段（11-25 实测：写进去了却被当成失败）
+        ok = bool(r.get("ok")) and status in ("created", "already_processed") and r.get("saved") is not False
+    if not ok:
+        raise ChaoxiError(f"朝夕没有确认保存（status={status}）：{r.get('error') or ''} 本地没有改动。")
+
+
+def capture_payload(it: dict, date: str | None, time: str | None, duration: int) -> dict:
+    p = {"request_id": f"xlys-{it['id']}-{xlys.stamp()}", "title": it["title"], "source": "cli", "repeat_rule": "none",
+         "note": f"来自心里有数 · {SRC_SHORT.get(it.get('source'), '')}"}
+    if date:
+        p["date"] = date
+        if time:
+            p["time"] = time
+            if duration:
+                p["duration_minutes"] = int(duration)
+    return p
+
+
+# ---------------------------------------------------------------- actions
+class ActionError(Exception):
+    pass
+
+
+def _rule_from(it: dict) -> dict:
+    prefix = str(it.get("source_ref") or "").split("·")[0]
+    return {"source": it.get("source"), "type": it.get("type"), "ref_prefix": prefix or None, "created": xlys.iso(),
+            "label": "跟我没关系", "from": it["id"]}
+
+
+def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
+    payload = payload or {}
+    with LOCK:
+        cfg = xlys.load_config()
+        led = load_ledger()
+        st = load_state()
+        before = copy.deepcopy(st)
+        items = all_items(led, st)
+        it = items.get(iid) if iid else None
+        if action not in ("add", "mm_ack", "pause", "order") and it is None:
+            raise ActionError(f"找不到这件挂念：{iid}")
+        at = xlys.iso()
+        today = xlys.now().date()
+        inverse: list = []
+        label = ""
+        extra_resp = {}
+
+        if action == "done":
+            link = chaoxi_link(it, st)
+            st["done"][iid] = {"at": at}
+            st["dropped"].pop(iid, None)
+            label = f"完成了：{it['title'][:16]}"
+            if link:
+                r = chaoxi_change("complete", link, cfg=cfg)
+                st["done"][iid]["chaoxi"] = True
+                if not r.get("skipped"):
+                    inverse.append({"op": "reopen", "link": link})
+                    log(st, "complete", r)
+                label += " · 朝夕里也勾了"
+        elif action == "reopen":
+            link = chaoxi_link(it, st)
+            was = st["done"].pop(iid, None)
+            was_auto = st["auto"].pop(iid, None)
+            if was_auto:   # 撤回自动了结：以后任何一轮都不再自动了结这一条
+                st["kept"][iid] = {"at": at, "evidence": was_auto.get("evidence")}
+            if it.get("src_done") or (was or {}).get("chaoxi") or link:
+                st["reopened"][iid] = at
+            label = "已重新打开，回到列表里"
+            if link:
+                r = chaoxi_change("reopen", link, cfg=cfg)
+                if not r.get("skipped"):
+                    inverse.append({"op": "complete", "link": link})
+                    log(st, "reopen", r)
+                    label += " · 朝夕里也取消了勾"
+        elif action == "skip":
+            why = payload.get("why")
+            if why not in ("跟我没关系", "不用做了", "别人做了"):
+                raise ActionError("不用做的原因只能是：跟我没关系 / 不用做了 / 别人做了")
+            st["skip"][iid] = {"why": why, "at": at}
+            st["dropped"].pop(iid, None)
+            if why == "跟我没关系" and it.get("source") != "manual":
+                st["rules"].append(_rule_from(it))
+                label = f"已记下：跟你没关系。以后「{SRC_SHORT.get(it['source'])}」里同一处来的同类事会先折叠，并写明理由"
+            else:
+                label = f"已记为“{why}”——不算完成"
+        elif action == "unskip":
+            st["skip"].pop(iid, None)
+            st["rules"] = [r for r in st["rules"] if r.get("from") != iid]
+            label = "已放回列表"
+        elif action == "drop":
+            cond = (payload.get("cond") or "").strip()
+            if not cond:
+                raise ActionError("放下要选一个再出现的条件")
+            st["dropped"][iid] = {"cond": cond + "再出现", "at": at}
+            label = f"已放下：{cond}再出现"
+        elif action == "undrop":
+            st["dropped"].pop(iid, None)
+            label = "已拿回来"
+        elif action == "setdue":
+            d = payload.get("date")
+            try:
+                dt.date.fromisoformat(d)
+            except (TypeError, ValueError):
+                raise ActionError("日期格式应为 YYYY-MM-DD")
+            st["dues"][iid] = d
+            label = f"已记截止 {d[5:]}，顺序已重排"
+        elif action == "order":
+            ids = payload.get("ids")
+            if not isinstance(ids, list):
+                raise ActionError("order 需要 ids 列表")
+            st["order"] = [str(x) for x in ids]
+            label = "已调整顺序，下次会参考"
+        elif action == "schedule":
+            date, time, dur = payload.get("date"), payload.get("time"), int(payload.get("duration") or 0)
+            if date:
+                dt.date.fromisoformat(date)
+            old = st["sched"].get(iid)
+            lbl = day_label(date, today) + (f" {time}" if time and date else "")
+            if old and old.get("request_id"):
+                fields = {"date": date, "time": time if date else None, "duration_minutes": dur if (date and time) else 0}
+                link = {"target": {"capture_request_id": old["request_id"]}, "date": old.get("date")}
+                r = chaoxi_change("update", link, {"fields": fields}, cfg=cfg)
+                loc = r["loc"]
+                inverse.append({"op": "update", "link": {"target": link["target"], "date": date},
+                                "extra": {"fields": {"date": loc.get("date"), "time": loc.get("time"),
+                                                     "duration_minutes": loc.get("duration") or 0}}})
+                st["sched"][iid] = {**old, "date": date, "time": time, "duration": dur, "label": lbl, "at": at}
+                label = f"已改时间：{lbl} · 朝夕里也改了"
+                log(st, "update", r)
+            else:
+                cp = capture_payload(it, date, time, dur)
+                want = str(payload.get("request_id") or "")
+                if want:  # 用预览里给用户看过的同一个 request_id，重试时朝夕会返回 already_processed
+                    if not want.startswith(f"xlys-{iid}-"):
+                        raise ActionError("request_id 和这件挂念对不上")
+                    cp["request_id"] = want
+                r = chaoxi_run("--capture", cp, cfg)
+                check_receipt(r, "capture")
+                st["sched"][iid] = {"date": date, "time": time, "duration": dur, "label": lbl, "request_id": cp["request_id"],
+                                    "at": at, "receipt_status": r.get("status")}
+                inverse.append({"op": "delete", "link": {"target": {"capture_request_id": cp["request_id"]}, "date": date}})
+                label = f"已排进朝夕：{lbl}（回执 {r.get('status')} · saved）"
+                log(st, "capture", {"receipt": r, "payload": cp})
+            extra_resp["chaoxi_written"] = True
+        elif action == "accept":
+            st["accepted"][iid] = at
+            st["rejected"].pop(iid, None)
+            label = "已入账"
+        elif action == "reject":
+            st["rejected"][iid] = at
+            label = "已移到“你说过不是你的”"
+        elif action == "rescue":
+            st["rescued"][iid] = at
+            st["rejected"].pop(iid, None)
+            st["misses"].append({"at": at, "q": it["title"], "result": "source", "via": "rescue", "ref": iid})
+            label = "已入账，并记一次“我挡错了”"
+        elif action == "add":
+            title = (payload.get("title") or "").strip()
+            if not title:
+                raise ActionError("写一句话再入账")
+            typ = payload.get("type") if payload.get("type") in xlys.TYPES else "do"
+            dom = payload.get("dom") if payload.get("dom") in xlys.DOMS else "个人"
+            hit = payload.get("hit") or {}
+            if hit.get("id") and hit["id"] in items and hit.get("where") in ("fold", "tray"):
+                st["rescued"][hit["id"]] = at
+                iid = hit["id"]
+            else:
+                iid = "U" + xlys.stable_id("manual", title + at)[1:]
+                st["added"][iid] = {"id": iid, "title": title, "type": typ, "dom": dom, "due": None,
+                                    "due_note": "刚补录", "source": "manual",
+                                    "source_ref": hit.get("ref") or "刚刚补录", "quote": (hit.get("text") or "")[:60],
+                                    "first_seen": at, "last_seen": at, "refs": [], "history": [], "why": []}
+            miss = payload.get("miss")
+            if miss in ("source", "none"):
+                st["misses"].append({"at": at, "q": title, "result": miss, "ref": hit.get("ref"), "id": iid})
+                label = "已入账，并记一次漏网" if miss == "source" else "已入账（来源里本来没有）"
+            else:
+                label = "已入账"
+            extra_resp["id"] = iid
+        elif action == "mm_ack":
+            mid = payload.get("id") or iid
+            st["mm_ack"][mid] = at
+            label = "已标记知道了"
+        elif action == "pause":
+            mid = payload.get("id") or iid
+            if not payload.get("confirmed"):
+                raise ActionError("暂停朝夕里的事项需要先确认")
+            view_mm = [m for m in build_view()["D"]["mismatches"] if m["id"] == mid]
+            if not view_mm or not view_mm[0].get("pause"):
+                raise ActionError("这条对不上没有可以暂停的事项")
+            p = view_mm[0]["pause"]
+            done_ops = []
+            try:
+                for x in p["items"]:
+                    r = chaoxi_change("pause_range", {"target": {"item_id": x["item_id"]}, "date": p["from"]},
+                                      {"from": p["from"], "to": p["to"]}, cfg=cfg)
+                    done_ops.append({"op": "resume", "link": {"target": {"item_id": x["item_id"]}, "date": p["from"]},
+                                     "extra": {"from": p["from"], "to": p["to"]}})
+                    log(st, "pause_range", r)
+            except ChaoxiError:
+                rollback(done_ops, cfg)
+                raise
+            inverse += done_ops
+            st["paused"][mid] = {"at": at, "from": p["from"], "to": p["to"], "titles": [x["title"] for x in p["items"]]}
+            st["mm_ack"][mid] = at
+            label = f"已在朝夕里暂停 {p['from'][5:]}–{p['to'][5:]} 的{'、'.join(x['title'] for x in p['items'])}"
+            extra_resp["chaoxi_written"] = True
+        else:
+            raise ActionError(f"不认识的动作：{action}")
+
+        undo = load_undo()
+        undo.append({"label": label, "at": at, "state": before, "inverse": inverse})
+        save_state(st)
+        save_undo(undo)
+    if extra_resp.get("chaoxi_written"):
+        start_refresh(only="chaoxi")
+    return {"ok": True, "label": label, **extra_resp, **build_view()}
+
+
+def squash_undo(n: int, label: str) -> None:
+    """把最近 n 步撤销合成一步（一次点击对应多个成员时用），撤销时一起回去。"""
+    if n <= 1:
+        if n == 1:
+            u = load_undo()
+            u[-1]["label"] = label
+            save_undo(u)
+        return
+    with LOCK:
+        u = load_undo()
+        steps, u = u[-n:], u[:-n]
+        u.append({"label": label, "at": steps[-1]["at"], "state": steps[0]["state"],
+                  "inverse": [op for s in steps for op in (s.get("inverse") or [])]})
+        save_undo(u)
+
+
+def log(st: dict, op: str, r: dict) -> None:
+    st["chaoxi_log"] = (st.get("chaoxi_log") or [])[-199:] + [{
+        "at": xlys.iso(), "op": op, "request_id": (r.get("payload") or {}).get("request_id"),
+        "status": (r.get("receipt") or {}).get("status"), "saved": (r.get("receipt") or {}).get("saved")}]
+
+
+def run_inverse(ops: list, cfg: dict) -> None:
+    for op in reversed(ops):
+        if op["op"] == "delete":
+            chaoxi_change("delete", op["link"], cfg=cfg)
+        else:
+            chaoxi_change(op["op"], op["link"], op.get("extra"), cfg=cfg)
+
+
+def rollback(ops: list, cfg: dict) -> None:
+    try:
+        run_inverse(ops, cfg)
+    except ChaoxiError:
+        pass
+
+
+def undo() -> dict:
+    with LOCK:
+        u = load_undo()
+        if not u:
+            raise ActionError("没有可以撤销的操作")
+        last = u[-1]
+        cfg = xlys.load_config()
+        if last.get("inverse"):
+            run_inverse(last["inverse"], cfg)  # 失败抛错，本地状态不动
+        u.pop()
+        restored = last["state"]
+        if last.get("auto_settle"):   # 撤销的是一轮自动了结：这些条目记进“别再自动了结”
+            restored = copy.deepcopy(restored)
+            restored.setdefault("kept", {})
+            for i in last["auto_settle"]:
+                restored["kept"][i] = {"at": xlys.iso(), "evidence": "撤销了自动了结"}
+        save_state(restored)
+        save_undo(u)
+    if last.get("inverse"):
+        start_refresh(only="chaoxi")
+    return {"ok": True, "label": "已撤销：" + (last.get("label") or "") + (" · 朝夕里也撤回了" if last.get("inverse") else ""),
+            **build_view()}
+
+
+# ---------------------------------------------------------------- 漏网核查（P1：关键词）
+def forgot(q: str) -> dict:
+    led = load_ledger()
+    st = load_state()
+    items = all_items(led, st)
+    view = build_view()["D"]
+    where = {}
+    for i in view["items"]:
+        where[i["id"]] = "ledger"
+    for i in view["reads"]:
+        where[i["id"]] = "ledger"
+    for i in view["tray"]:
+        where[i["id"]] = "tray"
+    for g, rows in view["folded"].items():
+        for r in rows:
+            where[r["id"]] = "fold:" + g
+    pool = []
+    for iid, it in items.items():
+        w = where.get(iid, "ledger")
+        pool.append({"where": w.split(":")[0], "grp": w.split(":")[1] if ":" in w else None, "id": iid,
+                     "text": it["title"] + " " + (it.get("quote") or ""), "show": it["title"],
+                     "ref": it.get("rec") or it.get("source_ref"), "src": SRC_SHORT.get(it.get("source"), "")})
+    counts = {"minutes": 0, "chaoxi": 0, "files": 0, "wechat": 0}
+    known = {xlys.norm(p["show"]) for p in pool}
+    rawdir = xlys.path("raw", "x").parent
+    for f in sorted(rawdir.glob("chaoxi/2*.json")):
+        d = xlys.read_json(f) or {}
+        for day in d.get("days", []):
+            for s in day.get("schedule", []):
+                if xlys.norm(s["title"]) not in known:
+                    known.add(xlys.norm(s["title"]))
+                    pool.append({"where": "source", "text": s["title"], "show": s["title"], "ref": f"朝夕日程 {day['date']}", "src": "朝夕"})
+                counts["chaoxi"] += 1
+        counts["chaoxi"] += len(d.get("checklist", []))
+    for f in sorted(rawdir.glob("minutes/2*.json")):
+        d = xlys.read_json(f) or {}
+        for m in d.get("minutes", []):
+            for t in m.get("todos", []):
+                counts["minutes"] += 1
+                if xlys.norm(t["content"].split("：")[0]) not in known:
+                    known.add(xlys.norm(t["content"].split("：")[0]))
+                    pool.append({"where": "source", "text": t["content"], "show": t["content"].split("：")[0],
+                                 "ref": f"录音「{m.get('title')}」", "src": "录音"})
+    for f in sorted(rawdir.glob("files/2*.json")):
+        d = xlys.read_json(f) or {}
+        for x in d.get("files", []):
+            counts["files"] += 1
+            if xlys.norm(x["rel"]) not in known:
+                known.add(xlys.norm(x["rel"]))
+                pool.append({"where": "source", "text": Path(x["rel"]).stem, "show": x["rel"], "ref": "学校资料目录", "src": "学校资料目录"})
+    for f in sorted(xlys.path("candidates", "x").parent.glob("*.json")):
+        d = xlys.read_json(f) or {}
+        for c in d.get("items", []):
+            if c.get("source") == "wechat":
+                counts["wechat"] += 1
+    for p in pool:
+        p["g"] = xlys.bigrams(p["text"])
+    df = {}
+    for p in pool:
+        for g in p["g"]:
+            df[g] = df.get(g, 0) + 1
+    qg = list(xlys.bigrams(q))
+    kn = [g for g in qg if g in df]
+    best, bs = None, 0.0
+    if kn:
+        n = len(pool)
+        idf = lambda g: math.log((n + 1) / (df.get(g, 0) + 0.5))  # noqa: E731
+        tot = sum(idf(g) for g in kn)
+        for p in pool:
+            m = [g for g in kn if g in p["g"]]
+            if not m:
+                continue
+            sc = 0.6 * sum(idf(g) for g in m) / tot + 0.4 * len(m) / max(1, len(qg))
+            if sc > bs:
+                bs, best = sc, {**{k: v for k, v in p.items() if k != "g"}, "hits": len(m)}
+    if not best or bs < 0.42:
+        best = None
+    srcs = view["sources"]
+    steps = []
+    for s in srcs:
+        if s["id"] in counts and s["state"] in ("ok", "warn"):
+            steps.append({"name": s["name"], "note": f"{counts[s['id']]} 条（14 天内快照）", "ok": True})
+        else:
+            steps.append({"name": s["name"], "note": "读取失败，跳过" if s["state"] == "fail" else "未接入，跳过", "ok": False})
+    unchecked = [s["name"] for s in srcs if s["state"] in ("fail", "off")]
+    if best:
+        best["sure"] = best["hits"] >= 2
+        best["score"] = round(bs, 2)
+    result = "none" if not best else {"ledger": "ledger", "tray": "tray", "fold": "source", "source": "source"}[best["where"]]
+    st = load_state()
+    st["misses"].append({"at": xlys.iso(), "q": q, "result": "checked:" + result, "ref": (best or {}).get("ref")})
+    save_state(st)
+    return {"q": q, "hit": best, "result": result, "steps": steps, "unchecked": unchecked}
+
+
+# ---------------------------------------------------------------- refresh
+_REFRESH = {"running": False, "started": None, "finished": None, "ok": None, "out": "", "only": None,
+            "wechat": None}
+
+
+def refresh_status() -> dict:
+    return {k: v for k, v in _REFRESH.items()}
+
+
+def _run_refresh(only: str | None, settle_after: bool = False):
+    env = dict(os.environ)
+    out = []
+    ok = True
+    # 页面和菜单栏的“刷新”要几秒内回来：邮箱要先等「邮件」应用同步，只在每日扫描里读，这里跳过
+    for cmd in ([sys.executable, str(SCRIPTS / "collect.py"), "--only", only or "chaoxi,minutes,files,assistant"],
+                [sys.executable, str(SCRIPTS / "merge.py")]):
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
+            out.append((p.stdout or "") + (p.stderr or ""))
+            ok = ok and p.returncode == 0
+        except Exception as e:  # noqa: BLE001
+            out.append(str(e))
+            ok = False
+    if settle_after:   # 他点了“刷新”之后：把有证据的事自动了结（幂等；不写朝夕、不动总账）。自动刷新不做
+        try:
+            import settle  # noqa: PLC0415
+            out.append(settle.summary(settle.apply()))
+        except Exception as e:  # noqa: BLE001
+            out.append(f"自动了结没跑成：{e}")
+    _REFRESH.update(running=False, finished=xlys.iso(), ok=ok, out="\n".join(out)[-3000:])
+
+
+def start_refresh(only: str | None = None, wechat: bool = False, settle_after: bool = False) -> dict:
+    with LOCK:
+        if not _REFRESH["running"]:
+            _REFRESH.update(running=True, started=xlys.iso(), finished=None, ok=None, out="", only=only)
+            threading.Thread(target=_run_refresh, args=(only, settle_after), daemon=True).start()
+    if wechat:
+        cfg = xlys.load_config()
+        aid = cfg.get("automation_id")
+        if not aid:
+            _REFRESH["wechat"] = {"state": "off", "note": "还没有打开每天的 AI 扫描（python3 scripts/ai_scan.py enable）"}
+        elif aid == "launchd":
+            try:
+                import ai_scan  # noqa: PLC0415
+                started = ai_scan.start_background()
+                _REFRESH["wechat"] = {"state": "started" if started else "fail", "started": xlys.iso(),
+                                      "minutes": cfg.get("automation_minutes", 15),
+                                      "note": "" if started else "AI 扫描已经在跑，或者找不到 claude"}
+            except Exception as e:  # noqa: BLE001
+                _REFRESH["wechat"] = {"state": "fail", "note": str(e)[:200]}
+        else:
+            try:
+                p = subprocess.run([cfg.get("orca_bin") or "orca", "automations", "run", aid, "--json"],
+                                   capture_output=True, text=True, timeout=60)
+                ok = p.returncode == 0
+                _REFRESH["wechat"] = {"state": "started" if ok else "fail", "started": xlys.iso(),
+                                      "minutes": cfg.get("automation_minutes", 15),
+                                      "note": "" if ok else (p.stderr or p.stdout)[:200]}
+            except Exception as e:  # noqa: BLE001
+                _REFRESH["wechat"] = {"state": "fail", "note": str(e)[:200]}
+    return refresh_status()
+
+
+def maybe_auto_refresh() -> None:
+    cfg = xlys.load_config()
+    mins = cfg.get("auto_refresh_minutes") or 0
+    if not mins or _REFRESH["running"]:
+        return
+    rows = [r for r in xlys.read_jsonl(xlys.path("scanlog.jsonl")) if r.get("source") == "chaoxi"]
+    last = xlys.parse_time(rows[-1]["finished"]) if rows else None
+    if not last or (xlys.now() - last).total_seconds() > mins * 60:
+        start_refresh()

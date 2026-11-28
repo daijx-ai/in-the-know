@@ -1,0 +1,1012 @@
+{
+ "ok": true,
+ "generated": "2026-11-23T09:40:00+08:00",
+ "scan_at": "2026-11-23T07:37:06+08:00",
+ "stale_scan": false,
+ "handover": "明天 07:30",
+ "headline": "到明天 07:30 前，3 件要你动手，2 件等你一句话。",
+ "counts": {
+  "you": 3,
+  "say": 2,
+  "ai": 4,
+  "wait": 5,
+  "stale": 6,
+  "settled": 15
+ },
+ "next": {
+  "id": "B-baoxiao",
+  "title": "实习报销单签字交给财务",
+  "dom": "实习",
+  "when": "今天 11:00",
+  "due": "2026-11-23T11:00:00+08:00",
+  "overdue": true,
+  "did": "6 张发票按日期排好了，合计 428.50 元，报销单已填好打印",
+  "you": "签字后放进财务室门口的文件筐",
+  "blocked": "签字只能你本人来",
+  "artifact": null,
+  "evidence": null,
+  "actions": [
+   "done",
+   "skip",
+   "reschedule"
+  ],
+  "dispatch": {
+   "status": "idle",
+   "started": null,
+   "finished": null,
+   "result_path": null,
+   "session": null,
+   "error": null
+  },
+  "scheduled": null
+ },
+ "groups": [
+  {
+   "key": "you",
+   "title": "需要你动手",
+   "items": [
+    {
+     "id": "B-baoxiao",
+     "title": "实习报销单签字交给财务",
+     "dom": "实习",
+     "when": "今天 11:00",
+     "due": "2026-11-23T11:00:00+08:00",
+     "overdue": true,
+     "did": "6 张发票按日期排好了，合计 428.50 元，报销单已填好打印",
+     "you": "签字后放进财务室门口的文件筐",
+     "blocked": "签字只能你本人来",
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "B-shangwu",
+     "title": "商务智能作业压缩包发给李同学",
+     "dom": "学校",
+     "when": "已排 今天 17:00",
+     "due": "2026-11-23T17:00:00+08:00",
+     "overdue": false,
+     "did": "三份报告合成了一个压缩包，文件名按学号改好了",
+     "you": "在微信里把压缩包转给李同学",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": {
+      "date": "2026-11-23",
+      "time": "17:00",
+      "label": "今天 17:00"
+     }
+    },
+    {
+     "id": "B-shiyan",
+     "title": "网络营销实验一报告上传",
+     "dom": "学校",
+     "when": "今晚 23:00",
+     "due": "2026-11-23T23:00:00+08:00",
+     "overdue": false,
+     "did": "草稿写完了，图表按老师给的模板换过",
+     "you": "通读一遍草稿，没问题就传到教学平台",
+     "blocked": null,
+     "artifact": {
+      "name": "网络营销实验一-草稿.md",
+      "path": "__DEV__/samples/网络营销实验一-草稿.md"
+     },
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule",
+      "dispatch",
+      "open_artifact"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    }
+   ]
+  },
+  {
+   "key": "say",
+   "title": "等你一句话",
+   "items": [
+    {
+     "id": "S-mianshi",
+     "title": "回 HR：周四二面选哪个时段",
+     "dom": "实习",
+     "when": "今天 20:00",
+     "due": "2026-11-23T20:00:00+08:00",
+     "overdue": false,
+     "did": "对方给了周四 14:00 和 16:00，你 14:00 有运筹学课",
+     "you": "回一句“16:00 可以”就行",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule",
+      "dispatch"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "S-fengong",
+     "title": "小组作业分工确认",
+     "dom": "学校",
+     "when": "明天 12:00",
+     "due": "2026-11-24T12:00:00+08:00",
+     "overdue": false,
+     "did": "群里第三部分（竞品分析）还没人认领",
+     "you": "在群里回“我负责第三部分”",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    }
+   ]
+  },
+  {
+   "key": "ai",
+   "title": "AI 可以接着做",
+   "items": [
+    {
+     "id": "A-zhoubao",
+     "title": "实习周报初稿",
+     "dom": "实习",
+     "when": "周五 18:00",
+     "due": "2026-11-27T18:00:00+08:00",
+     "overdue": false,
+     "did": "本周 3 次会议纪要已整理",
+     "you": "等我写完看一眼再发给导师",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "skip",
+      "reschedule",
+      "dispatch"
+     ],
+     "dispatch": {
+      "status": "running",
+      "started": "2026-11-23T09:31:00+08:00",
+      "finished": null,
+      "result_path": null,
+      "session": "s-demo",
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "A-fuxi",
+     "title": "运筹学期末复习提纲",
+     "dom": "学校",
+     "when": "本周内",
+     "due": null,
+     "overdue": false,
+     "did": "课件 1–9 章的目录抽出来了",
+     "you": "确认提纲范围",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "skip",
+      "reschedule",
+      "dispatch"
+     ],
+     "dispatch": {
+      "status": "failed",
+      "started": "2026-11-23T08:10:00+08:00",
+      "finished": "2026-11-23T08:14:00+08:00",
+      "result_path": null,
+      "session": "s-demo",
+      "error": "参考资料在网盘里，我没有读取权限"
+     },
+     "scheduled": null
+    },
+    {
+     "id": "A-xuanti",
+     "title": "给导师的选题邮件",
+     "dom": "学校",
+     "when": "周三",
+     "due": "2026-11-25T12:00:00+08:00",
+     "overdue": false,
+     "did": "三个候选题目和各自的数据来源列好了",
+     "you": "看草稿，挑一个题目",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule",
+      "dispatch"
+     ],
+     "dispatch": {
+      "status": "done",
+      "started": "2026-11-23T07:50:00+08:00",
+      "finished": "2026-11-23T07:58:00+08:00",
+      "result_path": "__DEV__/samples/选题邮件-草稿.md",
+      "session": "s-demo",
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "A-jianli",
+     "title": "简历按数据分析岗改一版",
+     "dom": "实习",
+     "when": "周日",
+     "due": null,
+     "overdue": false,
+     "did": "新岗位 JD 要求 SQL 和 A/B 测试经验",
+     "you": "要不要我先改一版",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "skip",
+      "reschedule",
+      "dispatch"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    }
+   ]
+  },
+  {
+   "key": "wait",
+   "title": "在等别人",
+   "items": [
+    {
+     "id": "W-hetong",
+     "title": "等顺丰把实习合同寄到",
+     "dom": "实习",
+     "when": "预计明天",
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": "到了会有取件短信",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "W-chengji",
+     "title": "等教务处公布期中成绩",
+     "dom": "学校",
+     "when": "本周",
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": "出了我会告诉你",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "W-dabian",
+     "title": "等 HR 回复转正答辩时间",
+     "dom": "实习",
+     "when": "已等 2 天",
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": "周三还没回就提醒你追一句",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "W-ppt",
+     "title": "等组长发小组 PPT 模板",
+     "dom": "学校",
+     "when": "今晚",
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": "他说今晚发群里",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "W-tijian",
+     "title": "等体检报告出结果",
+     "dom": "生活",
+     "when": "已排 周四",
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": "出来会推到学校公众号",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": {
+      "date": "2026-11-26",
+      "time": null,
+      "label": "周四"
+     }
+    }
+   ]
+  },
+  {
+   "key": "stale",
+   "title": "过点了，我核不到",
+   "items": [
+    {
+     "id": "X-liehui",
+     "title": "社团例会（上周四）",
+     "dom": "学校",
+     "when": "11-19 19:00",
+     "due": null,
+     "overdue": true,
+     "did": null,
+     "you": "我核不到你去没去",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "X-huanshu",
+     "title": "图书馆还书",
+     "dom": "学校",
+     "when": "11-20 到期",
+     "due": null,
+     "overdue": true,
+     "did": null,
+     "you": "借阅记录我看不到",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "X-dayin",
+     "title": "打印店取材料",
+     "dom": "生活",
+     "when": "11-21",
+     "due": null,
+     "overdue": true,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "X-xinde",
+     "title": "交党课心得",
+     "dom": "学校",
+     "when": "11-21 17:00",
+     "due": null,
+     "overdue": true,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "X-zhanglaoshi",
+     "title": "给张老师回邮件",
+     "dom": "学校",
+     "when": "11-22",
+     "due": null,
+     "overdue": true,
+     "did": null,
+     "you": "你可能是当面说的",
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "X-buqian",
+     "title": "实习打卡补签",
+     "dom": "实习",
+     "when": "11-22",
+     "due": null,
+     "overdue": true,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": null,
+     "actions": [
+      "done",
+      "skip",
+      "reschedule"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    }
+   ]
+  },
+  {
+   "key": "settled",
+   "title": "已替你结掉",
+   "items": [
+    {
+     "id": "Z-00",
+     "title": "运筹学作业第 6 章",
+     "dom": "学校",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "教学平台显示 11-22 21:14 已提交",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-01",
+     "title": "房租转账",
+     "dom": "生活",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "微信账单 11-22 有 1800 元转给房东",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-02",
+     "title": "回复辅导员的统计表",
+     "dom": "学校",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "班级群里你 11-22 10:05 发了表格",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-03",
+     "title": "实习工牌照片",
+     "dom": "实习",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "HR 回复“收到”",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-04",
+     "title": "预约周四体检",
+     "dom": "生活",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "预约短信已到",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-05",
+     "title": "小组会议改时间",
+     "dom": "学校",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "群公告已改为周二 19:00",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-06",
+     "title": "还李同学 30 元",
+     "dom": "生活",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "转账记录 11-21",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-07",
+     "title": "周报第 11 周",
+     "dom": "实习",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "导师 11-21 回复“好的”",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-08",
+     "title": "选修课退课",
+     "dom": "学校",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "选课系统显示已退",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-09",
+     "title": "给妈妈回电话",
+     "dom": "生活",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "通话记录 11-21 20:30，12 分钟",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-10",
+     "title": "打印简历 5 份",
+     "dom": "实习",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "打印店订单已完成",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-11",
+     "title": "运筹学答疑报名",
+     "dom": "学校",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "报名表里有你",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-12",
+     "title": "快递退货",
+     "dom": "生活",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "物流显示已签收",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-13",
+     "title": "实习系统填考勤",
+     "dom": "实习",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "系统显示 11-21 已填",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    },
+    {
+     "id": "Z-14",
+     "title": "图书馆座位续约",
+     "dom": "学校",
+     "when": null,
+     "due": null,
+     "overdue": false,
+     "did": null,
+     "you": null,
+     "blocked": null,
+     "artifact": null,
+     "evidence": "预约记录到 11-30",
+     "actions": [
+      "reopen"
+     ],
+     "dispatch": {
+      "status": "idle",
+      "started": null,
+      "finished": null,
+      "result_path": null,
+      "session": null,
+      "error": null
+     },
+     "scheduled": null
+    }
+   ]
+  }
+ ],
+ "_note": "全部是编造的演示数据，人名、事项、金额都不对应任何真人。"
+}
