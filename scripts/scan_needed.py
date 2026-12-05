@@ -42,11 +42,18 @@ def running() -> bool:
     return xlys.now().timestamp() - m.stat().st_mtime < 3600
 
 
-if __name__ == "__main__":
+def verdict() -> tuple[int, str]:
     if running():
-        print("上一轮扫描还在跑，跳过"); sys.exit(3)
+        return 3, "上一轮扫描还在跑，跳过"
     if done_today():
-        print("今天已经扫过，跳过"); sys.exit(1)
+        return 1, "今天已经扫过，跳过"
     if not online():
-        print("连不上模型服务，跳过，等下一次"); sys.exit(2)
-    print("今天还没扫成，可以跑"); sys.exit(0)
+        return 2, "连不上模型服务，跳过，等下一次"
+    return 0, "今天还没扫成，可以跑"
+
+
+if __name__ == "__main__":
+    code, msg = verdict()
+    # 记下这次检查的结论：扫描没跑成时，简报据此说明原因（brief.stale_scan_note）
+    xlys.write_json(xlys.path("scan-precheck.json"), {"at": xlys.iso(), "code": code, "msg": msg})
+    print(msg); sys.exit(code)

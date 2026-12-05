@@ -21,7 +21,7 @@ ITEMS = [
     {"source": "wechat", "source_ref": "社团群·11/8 10:05·社长", "quote": "活动交 20 元", "title": "社团活动交钱", "type": "due",
      "dom": "个人", "due": "2026-11-09", "whose": "mine", "confidence": 0.9, "reason": "点名"},
 ]
-CONTRACT_TOP = {"ok", "generated", "scan_at", "stale_scan", "handover", "headline", "counts", "next", "groups"}
+CONTRACT_TOP = {"ok", "generated", "scan_at", "stale_scan", "stale_note", "handover", "headline", "counts", "next", "groups"}
 CONTRACT_ITEM = {"id", "title", "dom", "when", "due", "overdue", "did", "you", "blocked", "artifact", "evidence", "actions", "dispatch", "scheduled"}
 CONTRACT_DISPATCH = {"status", "started", "finished", "result_path", "session", "error"}
 GROUP_KEYS = ["you", "say", "ai", "wait", "stale", "settled"]
@@ -282,7 +282,42 @@ class BriefTests(BriefEnv):
         self.notes(generated="2026-11-08T07:30:00+08:00")
         b = brief.build(write_latest=False)
         self.assertTrue(b["stale_scan"])
-        self.assertIn("今天的扫描还没跑成", duty.render_text())
+        self.assertEqual(b["stale_note"], "今天的扫描还没跑成，上次是昨天 07:30。昨天 07:30 之后的微信还没读过，下面可能漏了新的事。"
+                                          "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。")
+        self.assertIn(b["stale_note"], duty.render_text())
+        import push
+        self.assertIn(b["stale_note"], push.render(b))
+
+    def test_stale_note_says_how_long_why_and_what_to_do(self):
+        cfg = json.loads((self.data / "config.json").read_text())
+        cfg["automation_id"] = "92e01fbd"
+        (self.data / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
+        self.notes(generated="2026-11-07T07:31:00+08:00")
+        note = brief.build(write_latest=False)["stale_note"]
+        self.assertTrue(note.startswith("每天的扫描已经 2 天没跑成，上次是 11/7 07:31。11/7 07:31 之后的微信还没读过"), note)
+        # 今天到点检查时没网：说出原因，叫他等网好了再补跑
+        (self.data / "scan-precheck.json").write_text(json.dumps({"at": "2026-11-09T07:30:05+08:00", "code": 2, "msg": "连不上模型服务"}))
+        note = brief.build(write_latest=False)["stale_note"]
+        self.assertIn("今天 07:30 到点检查时连不上模型服务，没有启动。等网络好了，点菜单栏", note)
+        # 昨天的没网记录不算今天的原因
+        (self.data / "scan-precheck.json").write_text(json.dumps({"at": "2026-11-08T07:30:05+08:00", "code": 2, "msg": "连不上模型服务"}))
+        self.assertNotIn("连不上", brief.build(write_latest=False)["stale_note"])
+        # 上一轮开了头没收尾（标记留了一小时以上）：说可能卡住了
+        mark = self.data / "scan-running"; mark.touch()
+        old = brief.xlys.now().timestamp() - 7200
+        os.utime(mark, (old, old))
+        self.assertIn("上一轮扫描开始后没跑完，可能卡住了。点菜单栏", brief.build(write_latest=False)["stale_note"])
+        # 正在跑的（标记很新）不算卡住
+        fresh = brief.xlys.now().timestamp() - 600
+        os.utime(mark, (fresh, fresh))
+        self.assertNotIn("卡住", brief.build(write_latest=False)["stale_note"])
+
+    def test_no_stale_note_when_scanned_today(self):
+        cfg = json.loads((self.data / "config.json").read_text())
+        cfg["automation_id"] = "launchd"
+        (self.data / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
+        b = brief.build(write_latest=False)
+        self.assertFalse(b["stale_scan"]); self.assertIsNone(b["stale_note"])
 
     def test_no_stale_warning_without_ai_scan(self):
         self.notes(generated="2026-11-08T07:30:00+08:00")

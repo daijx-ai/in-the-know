@@ -57,7 +57,20 @@ enum SelfTest {
         (n, _) = NoticePlanner.plan(brief: make(scan: iso(now.addingTimeInterval(-86400 * 2))), state: NoticeState(), now: now, prefs: prefs)
         check(n.isEmpty, "旧扫描不发晨报")
         (n, _) = NoticePlanner.plan(brief: make(scan: today, stale: true), state: NoticeState(), now: now, prefs: prefs)
-        check(n.isEmpty, "stale_scan 不发晨报")
+        check(!n.contains { $0.kind == "morning" }, "stale_scan 不发晨报")
+        // 扫描断了：9 点后一天一条，正文用服务端那句整话
+        let cal = Calendar.current
+        let at9 = cal.date(bySettingHour: 9, minute: 30, second: 0, of: now)!, at8 = cal.date(bySettingHour: 8, minute: 0, second: 0, of: now)!
+        let staleB = brief(#"{"ok":true,"scan_at":"2026-12-03T07:31:00+08:00","stale_scan":true,"stale_note":"每天的扫描已经 2 天没跑成","groups":[]}"#)!
+        check(staleB.staleNote == "每天的扫描已经 2 天没跑成", "stale_note 解码")
+        (n, s) = NoticePlanner.plan(brief: staleB, state: NoticeState(), now: at9, prefs: prefs)
+        check(n.count == 1 && n[0].kind == "stale" && n[0].body == "每天的扫描已经 2 天没跑成", "扫描断了 → 9 点后一条提醒，正文是整句说明")
+        (n, _) = NoticePlanner.plan(brief: staleB, state: s, now: at9.addingTimeInterval(3600), prefs: prefs)
+        check(n.isEmpty, "同一天不重复提醒扫描断了")
+        (n, _) = NoticePlanner.plan(brief: staleB, state: NoticeState(), now: at8, prefs: prefs)
+        check(n.isEmpty, "9 点前不提醒（07:30 那轮可能还在跑）")
+        (n, _) = NoticePlanner.plan(brief: make(scan: today), state: NoticeState(), now: at9, prefs: prefs)
+        check(!n.contains { $0.kind == "stale" }, "今天扫过了不提醒")
         (n, _) = NoticePlanner.plan(brief: make(scan: today, need: 0), state: NoticeState(), now: now, prefs: prefs)
         check(n.isEmpty, "0 件需要你时不发晨报")
 

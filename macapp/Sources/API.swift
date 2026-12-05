@@ -90,7 +90,7 @@ struct API {
         }
     }
     func ask(_ q: String) async throws -> AskResult { try AskResult.parse(await raw("api/ask", method: "POST", body: ["q": q], timeout: 60)) }
-    func startRefresh() async throws -> [String: Any] { try obj(await raw("api/refresh", method: "POST", body: ["wechat": false], timeout: 20)) }
+    func startRefresh(scan: Bool = false) async throws -> [String: Any] { try obj(await raw("api/refresh", method: "POST", body: ["wechat": scan], timeout: 20)) }
     func refreshStatus() async throws -> [String: Any] { try obj(await raw("api/refresh")) }
 
     private func decode(_ d: Data) throws -> Brief {

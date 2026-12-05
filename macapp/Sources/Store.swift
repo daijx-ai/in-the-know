@@ -53,7 +53,7 @@ struct Toast: Equatable {
         case .down(let m): return brief == nil ? "\(m)，正在重试" : "\(m)，下面是上次看到的，先只读"
         case .failed(let m): return m
         case .loading: return nil
-        case .ok: return brief?.staleScan == true ? "今天的扫描还没跑成，下面是旧数据" : nil
+        case .ok: return brief?.staleScan == true ? (brief?.staleNote ?? "今天的扫描还没跑成，下面是旧数据") : nil
         }
     }
 
@@ -171,7 +171,13 @@ struct Toast: Equatable {
         guard !readOnly, !refreshing else { await load(); return }
         refreshing = true; defer { refreshing = false }
         do {
-            _ = try await api.startRefresh()
+            // 每天的扫描断了：这次重扫顺带补跑它（微信只在那里读），跑完简报自己会更新
+            let r = try await api.startRefresh(scan: brief?.staleScan == true)
+            if let w = r["wechat"] as? [String: Any] {
+                show(w["state"] as? String == "started"
+                     ? Toast(text: "已开始补跑每天的扫描，大约 \(w["minutes"] as? Int ?? 15) 分钟后更新")
+                     : Toast(text: "补跑扫描没启动：\(w["note"] as? String ?? "原因不明")", isError: true))
+            }
             for _ in 0..<300 {   // 最多等 10 分钟
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 let s = try await api.refreshStatus()

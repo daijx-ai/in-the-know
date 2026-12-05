@@ -120,6 +120,7 @@ struct Lossy<T: Decodable>: Decodable {
 struct Brief: Decodable, Equatable {
     var generated: String?; var scanAt: String?
     var staleScan: Bool
+    var staleNote: String?      // 扫描没跑成时的整句说明（几天没跑、漏了什么、为什么、怎么补），服务端 brief.stale_scan_note 写
     var handover: String?; var headline: String?
     var counts: Counts
     var next: Item?
@@ -132,7 +133,7 @@ struct Brief: Decodable, Equatable {
             throw APIError.server(c.str(DynKey("error")) ?? "服务返回了错误")
         }
         generated = c.str(DynKey("generated")); scanAt = c.str(DynKey("scan_at"))
-        staleScan = c.bool(DynKey("stale_scan"))
+        staleScan = c.bool(DynKey("stale_scan")); staleNote = c.str(DynKey("stale_note"))
         handover = c.str(DynKey("handover")); headline = c.str(DynKey("headline"))
         let raw = ((try? c.decodeIfPresent([Lossy<BriefGroup>].self, forKey: DynKey("groups"))) ?? nil)?.compactMap(\.value) ?? []
         // 六组顺序固定、始终都在；服务少给了就补空组。

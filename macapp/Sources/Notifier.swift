@@ -4,6 +4,7 @@ import UserNotifications
 /// 已发过的通知记在 $DATA/macapp-state.json（本应用唯一会写的文件），重启不重复发。
 struct NoticeState: Codable, Equatable {
     var morningDay: String?                    // 哪天发过晨报
+    var staleDay: String?                      // 哪天提醒过“扫描没跑成”
     var dueSent: [String] = []                 // "id|due"
     var dispatch: [String: String] = [:]       // id -> 上次看到的 dispatch.status
 
@@ -21,7 +22,7 @@ struct NoticeState: Codable, Equatable {
 }
 
 struct Notice: Equatable {
-    var kind: String   // morning | due | dispatch
+    var kind: String   // morning | stale | due | dispatch
     var id: String
     var title: String
     var body: String
@@ -49,6 +50,15 @@ enum NoticePlanner {
                 let first = brief.next?.title ?? (brief.group("you").items.first ?? brief.group("say").items.first)?.title
                 out.append(Notice(kind: "morning", id: "morning-\(today)", title: "心里有数",
                                   body: "今天 \(n) 件需要你" + (first.map { "：\($0)" } ?? "")))
+            }
+        }
+
+        // 扫描断了：9 点后还没跑成（07:30 那轮该跑完了），一天提醒一次，说清几天没跑、怎么补。
+        if brief.staleScan, Calendar.current.component(.hour, from: now) >= 9, s.staleDay != today {
+            s.staleDay = today
+            if prefs.morning {
+                out.append(Notice(kind: "stale", id: "stale-\(today)", title: "心里有数：每天的扫描没跑成",
+                                  body: brief.staleNote ?? "今天的扫描还没跑成，下面是旧数据"))
             }
         }
 

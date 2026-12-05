@@ -303,7 +303,7 @@ def render_text(d: dict | None = None, b: dict | None = None) -> str:
     if d.get("stale"):
         out[1:1] = ["（" + "、".join(f"{x['name']}是 {x['hours']} 小时前读的" for x in d["stale"]) + "，这句话只算到那时为止。）"]
     if b.get("stale_scan"):
-        out.append("今天的扫描还没跑成，下面是上一轮（" + (xlys.fmt_mdhm(b.get("scan_at")) if b.get("scan_at") else "从未") + "）的判断。")
+        out.append(b["stale_note"])
         out.append("")
     elif d.get("notes_label"):
         out.append(f"下面“我已经 / 你只需”是{d['notes_label']}备的，里面说的今天、明天以那天为准。")

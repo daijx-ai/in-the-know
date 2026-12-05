@@ -161,6 +161,30 @@ def _settled(st: dict, live: set, now: dt.datetime, disp: dict, notes: dict) -> 
     return rows, ids
 
 
+def stale_scan_note(gen: dt.datetime | None, now: dt.datetime) -> str:
+    """每天的 AI 扫描没跑成时的那一句（推送、文字版值班简报、菜单栏共用）：
+    几天没跑、这期间漏了什么、知道的话为什么没跑、要你做什么。微信只在 AI 扫描里读，所以漏的是微信。"""
+    if gen:
+        g = gen.astimezone(xlys.TZ)
+        days = (now.date() - g.date()).days
+        last = ("昨天" if days == 1 else f"{g.month}/{g.day}") + g.strftime(" %H:%M")
+        was = ("上次是 " if last[0].isdigit() else "上次是") + last
+        head = (f"今天的扫描还没跑成，{was}" if days <= 1 else f"每天的扫描已经 {days} 天没跑成，{was}")
+        head += f"。{last} 之后的微信还没读过，下面可能漏了新的事。"
+    else:
+        head = "每天的扫描还没跑成过，下面没有微信里的事。"
+    why, do = "", "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。"
+    mark = xlys.path("scan-running")   # 扫描第 0 步建、最后一步删；留了一小时以上 = 上一轮半路断了
+    pre = xlys.read_json(xlys.path("scan-precheck.json")) or {}   # scripts/scan_needed.py 每次到点检查时写
+    pre_at = xlys.parse_time(pre.get("at"))
+    if mark.exists() and now.timestamp() - mark.stat().st_mtime >= 3600:
+        why = "上一轮扫描开始后没跑完，可能卡住了。"
+    elif pre.get("code") == 2 and pre_at and pre_at.astimezone(xlys.TZ).date() == now.date():
+        why = f"今天 {pre_at.astimezone(xlys.TZ):%H:%M} 到点检查时连不上模型服务，没有启动。"
+        do = "等网络好了，" + do
+    return head + why + do
+
+
 def _raw(d: dict) -> tuple[dict, dict]:
     """返回 (brief, {条目 id: (组, [成员 id])})。成员 id 只在内部用，不进合同。"""
     now = xlys.parse_time(d["now"])
@@ -206,9 +230,10 @@ def _raw(d: dict) -> tuple[dict, dict]:
     if later:
         line += f"其中 {len(later)} 件是{duty.when_label(horizon, None, now)}到点的，要准备的话今天动手。"
     gen = xlys.parse_time(notes.get("generated"))
+    # 没开每天的 AI 扫描（只接朝夕）时没有“今天的扫描”可言，不提示旧数据。
+    stale = bool(xlys.load_config().get("automation_id")) and not (gen and gen.astimezone(xlys.TZ).date() == now.date())
     b = {"ok": True, "generated": xlys.iso(now), "scan_at": notes.get("generated"),
-         # 没开每天的 AI 扫描（只接朝夕）时没有“今天的扫描”可言，不提示旧数据。
-         "stale_scan": bool(xlys.load_config().get("automation_id")) and not (gen and gen.astimezone(xlys.TZ).date() == now.date()),
+         "stale_scan": stale, "stale_note": stale_scan_note(gen, now) if stale else None,
          "handover": handover, "headline": line, "counts": counts, "next": nxt,
          "groups": [{"key": k, "title": t, "items": groups[k]} for k, t in GROUPS]}
     return b, idmap

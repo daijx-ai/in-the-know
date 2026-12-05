@@ -28,3 +28,6 @@ raw/
 candidates/
 __pycache__/
 .DS_Store
+
+# 本机回收站（获准删除的东西先挪这里）
+.trash/

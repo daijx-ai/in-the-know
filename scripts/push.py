@@ -71,7 +71,7 @@ def render(b: dict) -> str:
     total = b["counts"]["you"] + b["counts"]["say"]
     lines = []
     if b.get("stale_scan"):
-        lines.append("今早的扫描还没跑成，下面是上一次的结果。")
+        lines.append(b["stale_note"])
     lines.append(f"心里有数 · 今天 {total} 件要你" + (f"，先看最急的 {len(mine)} 件：" if total > len(mine) else "："))
     for i, x in enumerate(rows, 1):
         if x["id"] in ai and (i == 1 or rows[i - 2]["id"] not in ai):
