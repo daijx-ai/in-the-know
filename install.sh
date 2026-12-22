@@ -76,6 +76,8 @@ install_app() {  # $1 zip  $2 应用名（不带 .app）  $3 bundle id
     osascript -e "tell application id \"$bid\" to quit" >/dev/null 2>&1 || true
     for _ in $(seq 1 20); do pgrep -f "$target/Contents/MacOS/" >/dev/null 2>&1 || break; sleep 0.5; done
   fi
+  # 应用退出后本机服务还在后台跑：一起停掉，不然升级后用的还是旧版，要等重启电脑
+  pkill -f "$target/Contents/Resources/engine/scripts/serve.py" >/dev/null 2>&1 || true
   if [ -e "$target" ]; then  # 旧版本放进废纸篓，可以拖回来
     mv "$target" "$HOME/.Trash/$name-旧版-$(date +%Y%m%d-%H%M%S).app"
   fi
