@@ -4,6 +4,7 @@
   python3 scripts/route.py context     给 AI 看的输入：昨天的路线走得怎样、总账里还开着的事、朝夕里今天的固定点
   python3 scripts/route.py validate    校验今天那份路线的格式，不合格就列出原因
   python3 scripts/route.py show        打印文字版
+  python3 scripts/route.py now         打印本机此刻的时间，写 generated 时照抄
   python3 scripts/route.py today-ok    今天的路线已经有了就退出 0，否则退出 1（给补跑的定时任务当前置检查）
 页面通过 build() 取数据，通过 mark() 记“这一站走完了 / 不用走”。
 
@@ -19,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
+import brief  # noqa: E402
 import xlys  # noqa: E402
 
 DAY_STARTS = 5
@@ -44,16 +46,52 @@ def load_marks(day: dt.date) -> dict:
 
 
 # ---------------------------------------------------------------- 校验
-def validate(r: dict) -> list:
+def _link_errors(r, items, st):
+    notes = xlys.read_json(xlys.path("duty-notes.json")) or {}
+    generated = xlys.recorded_time(notes.get("generated"), xlys.now())
+    groups = []
+    if generated and day_of(generated).isoformat() == r.get("date"):
+        groups = [set(b["ids"]) for b in notes.get("bundles") or [] if b.get("ids")]
+    errors = {}
+    for s in r.get("steps") or []:
+        ids = s.get("item_ids")
+        if not isinstance(ids, list) or any(not isinstance(i, str) or not i for i in ids):
+            errors[s.get("id")] = "缺少有效的总账编号列表。只记路线请填空列表。"
+        elif len(set(ids)) != len(ids) or any(i not in items or i in st["dropped"] for i in ids):
+            errors[s.get("id")] = "总账关联有重复、缺失或已放下的事项，请先核对。"
+        elif ids:
+            # 完整分组外又夹带了散项，无法判断能否一同处理。不要自行删掉或补上编号。
+            linked = set(ids)
+            whole = [g for g in groups if g <= linked]
+            if whole and linked.difference(*whole):
+                errors[s.get("id")] = "比今天的简报分组多关联了其他事项，请在总账中逐条核对。"
+    return errors
+
+
+def validate(r: dict, link_errors=None) -> list:
     errs = []
     if not isinstance(r, dict):
         return ["整份不是对象"]
     for k in ("date", "generated", "steps"):
         if k not in r:
             errs.append(f"缺 {k}")
+    if "generated" in r:
+        # 页面靠它判断路线是什么时候写的；按本机时钟比，晚于现在的就是估算或预填的。
+        g = r["generated"]
+        t = xlys.parse_time(g.replace("Z", "+00:00")) if isinstance(g, str) and re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", g) else None
+        fix = "写盘前运行 python3 scripts/route.py now，照抄它打印的时间，不要估算或预填"
+        if not t:
+            errs.append(f"generated 不是带时分的合法时间（{g!r}）：{fix}")
+        elif t > xlys.now():
+            errs.append(f"generated 是 {xlys.iso(t.astimezone(xlys.TZ))}，晚于现在 {xlys.iso()}：{fix}")
+    if link_errors is None:
+        led, st = app.load_ledger(), app.load_state()
+        link_errors = _link_errors(r, app.all_items(led, st), st)
     seen = set()
     for i, s in enumerate(r.get("steps") or []):
         tag = f"steps[{i}]"
+        if s.get("id") in link_errors:
+            errs.append(f"{tag}.item_ids {link_errors[s.get('id')]}")
         if not s.get("id") or s["id"] in seen:
             errs.append(f"{tag} 的 id 缺失或重复")
         seen.add(s.get("id"))
@@ -91,6 +129,40 @@ def validate(r: dict) -> list:
 
 
 # ---------------------------------------------------------------- 给页面
+def _steps(r, marks, items, led, st, link_errors, yesterday=()):
+    """页面和次日上下文都以总账为准，只有纯路线可以单靠路线标记结掉。"""
+    for s in r.get("steps") or []:
+        s = dict(s)
+        m = marks.get(s["id"]) or {}
+        ids = s.get("item_ids")
+        if ids and s["id"] not in link_errors:
+            active = [i for i in ids if app.item_bucket(items[i], st)[0] not in ("read", "fold:past") and items[i].get("whose") != "past"]
+            if not active:
+                continue
+            if len(active) != len(ids):
+                link_errors[s["id"]] = "混入了可选活动，请拆开后再操作。"
+        s["link_error"] = link_errors.get(s["id"])
+        s["link_note"] = s["link_error"]
+        if s["link_error"]:
+            s["status"] = "open"
+        elif not ids:
+            # 同名只能提示，不能拿昨天的编号代替今天的关联。
+            prefix = "前一天同名的一站关联过总账。" if s.get("title") in yesterday else ""
+            s["link_note"] = prefix + "这一步只记路线，不改总账。"
+            s["status"] = m.get("status") or "open"
+        else:
+            closed = all(app.is_done(items[i], st, led)[0] or i in st["skip"] for i in ids)
+            # 已跳过的成员不再写入，保留本站对其余成员的实际操作。
+            skipped = all(i in st["skip"] for i in ids) or (
+                m.get("status") == "skip" and any(i in st["skip"] for i in ids))
+            s["status"] = ("skip" if skipped else "done") if closed else "open"
+            s["link_note"] = f"关联总账 {len(ids)} 条"
+            if closed and not m.get("changed"):
+                s["link_note"] += "，请在总账中重新打开"
+        s["answer"] = m.get("answer") if s["status"] == m.get("status") else None
+        yield s
+
+
 def build() -> dict:
     now = xlys.now()
     day = day_of(now)
@@ -105,71 +177,82 @@ def build() -> dict:
     if r is None:
         return {"ok": False, "day": day.isoformat(), "now": xlys.iso(now), "why": "还没有生成过路线"}
     rday = dt.date.fromisoformat(stale_from) if stale_from else day
-    marks = load_marks(rday)
     led, st = app.load_ledger(), app.load_state()
     items = app.all_items(led, st)
-    steps = []
-    for s in sorted(r.get("steps") or [], key=lambda x: x.get("order", 99)):
-        s = dict(s)
-        m = marks.get(s["id"]) or {}
-        ids = [i for i in s.get("item_ids") or [] if i in items]
-        ledger_done = bool(ids) and all(app.is_done(items[i], st, led)[0] or i in st["skip"] for i in ids)
-        s["status"] = "done" if (ledger_done and m.get("status") != "skip") else (m.get("status") or "open")
-        s["answer"] = m.get("answer")
+    link_errors = _link_errors(r, items, st)
+    prev = load(rday - dt.timedelta(days=1)) or {}
+    yesterday = {s.get("title") for s in prev.get("steps") or [] if s.get("item_ids")}
+    steps = sorted(_steps(r, load_marks(rday), items, led, st, link_errors, yesterday), key=lambda x: x.get("order", 99))
+    for s in steps:
         dl = xlys.parse_time(s.get("deadline"))
-        if dl:
+        if dl and len(s["deadline"]) == 10:
+            s["left_minutes"] = None
+            s["overdue"] = dl.date() < now.date() and s["status"] == "open"
+        elif dl:
             left = (dl - now).total_seconds() / 60
             s["left_minutes"] = round(left)
             s["overdue"] = left < 0 and s["status"] == "open"
         if s.get("prepared"):
             s["prepared_name"] = Path(s["prepared"]).name
-        steps.append(s)
-    nxt = next((s for s in steps if s["status"] == "open"), None)
-    gen = xlys.parse_time(r.get("generated"))
+    pending = [s for s in steps if s["status"] == "open"]
+    nxt = next((s for s in pending if not s["link_error"]), pending[0] if pending else None)
+    gen = xlys.recorded_time(r.get("generated"), now)   # 未来或不合法的不算，不出负数
     return {"ok": True, "day": day.isoformat(), "now": xlys.iso(now), "route_day": rday.isoformat(), "stale_from": stale_from,
             "generated": r.get("generated"), "age_hours": round((now - gen).total_seconds() / 3600, 1) if gen else None,
             "based_on": r.get("based_on") or {}, "said": r.get("said") or [], "anchors": r.get("anchors") or [],
-            "steps": steps, "next": nxt["id"] if nxt else None, "open": sum(1 for s in steps if s["status"] == "open"),
+            "steps": steps, "next": nxt["id"] if nxt else None, "open": len(pending),
             "not_today": r.get("not_today") or [], "waiting": r.get("waiting") or {}, "tomorrow": r.get("tomorrow") or [],
-            "errors": validate(r)}
+            "errors": validate(r, link_errors)}
 
 
-def mark(step_id: str, status: str, answer: str | None = None) -> dict:
+def mark(step_id: str, status: str, answer: str | None = None, expected=None) -> dict:
     """这一站：done 走完了 / skip 不用走 / open 重新打开。带着总账里的事一起勾或恢复。"""
+    with app.LOCK:
+        return _mark(step_id, status, answer, expected)
+
+
+def _mark(step_id, status, answer, expected):
     if status not in ("done", "skip", "open"):
         raise app.ActionError("状态只能是 done / skip / open")
     b = build()
     if not b.get("ok"):
         raise app.ActionError("今天还没有路线")
-    step = next((s for s in b["steps"] if s["id"] == step_id), None)
-    if not step:
-        raise app.ActionError(f"路线上没有这一站：{step_id}")
+    matches = [s for s in b["steps"] if s["id"] == step_id]
+    if len(matches) != 1:
+        raise app.ActionError("路线站点缺失或编号重复，请先核对。")
+    step = matches[0]
+    if expected is not None and expected != [b["route_day"], b["generated"], step.get("item_ids")]:
+        raise app.ActionError("路线已更新，请刷新后再操作。")
+    if step["link_error"]:
+        raise app.ActionError(step["link_error"])
     rday = dt.date.fromisoformat(b["route_day"])
     p = xlys.path("route", rday.strftime("%Y%m%d") + ".marks.json")
-    marks = xlys.read_json(p) or {}
-    if status == "open" and not answer:
-        marks.pop(step_id, None)
-    else:                      # 答了“需要”这类：站还开着，但记住他的回答
-        marks[step_id] = {"status": status, "answer": answer, "at": xlys.iso()}
-    xlys.write_json(p, marks)
+    marks = load_marks(rday)
+    previous = marks.get(step_id) or {}
     led, st = app.load_ledger(), app.load_state()
     items = app.all_items(led, st)
-    for iid in step.get("item_ids") or []:
-        if iid not in items:
-            continue
-        try:
-            done_now = app.is_done(items[iid], st, led)[0]
-            if status == "done" and not done_now and iid not in st["skip"]:
-                app.apply_action(iid, "done", None)
-            elif status == "skip" and iid not in st["skip"] and not done_now:
-                app.apply_action(iid, "skip", {"why": "不用做了"})
-            elif status == "open":
-                if iid in st["skip"]:
-                    app.apply_action(iid, "unskip", None)
-                elif iid in st["done"]:
-                    app.apply_action(iid, "reopen", None)
-        except (app.ActionError, app.ChaoxiError):
-            pass     # 总账里那条勾不上不影响这一站本身的状态
+    actions = []
+    old = previous.get("status")
+    changed = previous.get("changed") or {}
+    for iid in step["item_ids"]:
+        if status == "open":
+            # “再想想”只记回答。重新打开也只撤回本站实际改过、之后没被改写的条目。
+            if (not answer and old in ("done", "skip") and changed.get(iid)
+                    and changed[iid] == st[old].get(iid, {}).get("at")):
+                actions.append((iid, "unskip" if old == "skip" else "reopen", None))
+        elif iid not in st["skip"] and not app.is_done(items[iid], st, led)[0]:
+            actions.append((iid, status, {"why": "不用做了"} if status == "skip" else None))
+    answer_only = status == "open" and answer and step["status"] == "open"
+    if step["item_ids"] and not actions and not answer_only:
+        raise app.ActionError("这一步已在别处处理，请刷新后在总账中核对。")
+    brief.run_actions(actions)
+    if status == "open" and not answer:
+        marks.pop(step_id, None)
+    else:
+        after = app.load_state() if actions else {}
+        changed = {iid: after[status][iid]["at"] for iid, _, _ in actions}
+        marks[step_id] = {"status": status, "answer": answer, "at": xlys.iso(), "changed": changed}
+    xlys.write_json(p, marks)
     return build()
 
 
@@ -216,20 +299,21 @@ def context() -> dict:
     for it in items.values():
         if app.is_done(it, st, led)[0] or it["id"] in st["skip"] or it["id"] in st["dropped"]:
             continue
-        b = "ledger" if it.get("source") == "manual" else xlys.bucket(it, st)[0]
-        if b.startswith("fold"):
+        b = app.item_bucket(it, st)[0]
+        if b == "read" or b.startswith("fold") or (b == "tray" and it.get("whose") == "past"):
             continue
         open_items.append({"id": it["id"], "title": it["title"], "dom": it.get("dom"), "type": it.get("type"), "due": it.get("due"),
                            "due_note": it.get("due_note"), "source_ref": it.get("source_ref"), "unsure_owner": b == "tray"})
     y = day - dt.timedelta(days=1)
-    prev, pm = load(y), load_marks(y)
-    walked = [{"title": s["title"], "kind": s["kind"], "status": (pm.get(s["id"]) or {}).get("status", "open"),
-               "answer": (pm.get(s["id"]) or {}).get("answer")} for s in (prev or {}).get("steps") or []]
+    prev = load(y) or {}
+    walked = [{k: s.get(k) for k in ("title", "kind", "status", "answer", "item_ids", "link_error")}
+              for s in _steps(prev, load_marks(y), items, led, st, _link_errors(prev, items, st))]
     raw = app.latest_raw("chaoxi") or {}
     fixed = [{"time": s.get("time"), "title": s.get("title"), "repeat": s.get("repeat_rule"), "source": s.get("source")}
              for d in raw.get("days", []) if d.get("date") == day.isoformat() for s in d.get("schedule", [])]
     answers = {k: v for k, v in st.get("skip", {}).items()}
     return {"today": day.isoformat(), "weekday": "一二三四五六日"[day.weekday()], "now": xlys.iso(now), "day_starts_at": f"{DAY_STARTS:02d}:00",
+            "recording_note": "AI 摘要不能当作本人的原话或承诺。核对逐字稿的说话人、时间及本人是否明确答应；他人建议和未确认想法别写进 said。",
             "yesterday_route": walked, "not_today_yesterday": (prev or {}).get("not_today") or [],
             "open_items": open_items, "he_said_not_needed": answers,
             "long_running": long_running(),
@@ -256,7 +340,7 @@ def render_text(b: dict | None = None) -> str:
         out.append(f"  ◆ {a['time']} {a['title']}")
     for s in b["steps"]:
         mk = {"done": "✓", "skip": "–", "open": "·"}[s["status"]]
-        out.append(f"  {mk} [{s['slot']['label']}] {KINDS[s['kind']]}：{s['title']}")
+        out.append(f"  {mk} [{s['slot']['label']}] {KINDS[s['kind']]}：{s['title']} · {s['link_note']}")
     for n in b["not_today"]:
         out.append(f"  今天排不进：{n.get('title')}——{n.get('why')}")
     return "\n".join(out)
@@ -274,6 +358,8 @@ def main(argv=None) -> int:
         errs = validate(r)
         print("OK" if not errs else "\n".join(errs))
         return 1 if errs else 0
+    elif cmd == "now":
+        print(xlys.iso())
     elif cmd == "today-ok":
         r = load()
         return 0 if r is not None and not validate(r) else 1

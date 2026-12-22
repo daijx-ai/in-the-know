@@ -129,6 +129,70 @@ class CollectAssistantTests(AssistantEnv):
         st = {s["id"]: s["state"] for s in xlys.source_status([], xlys.load_config())}
         self.assertEqual(st["assistant"], "off")
 
+    def test_partial_table_or_card_cannot_close_previous_items(self):
+        self.run_collect()
+        readme = self.card / "README.md"
+        for table, card in (("## 待定\n| # | 事项 |\n| 1 | 残缺记录 |", b"# ..."),
+                            (DECISIONS.replace("| 1 | 合成：推送在哪看 | 现状甲 | 维持 `现状` | 11-23 |", "| 1 | 半行 |"),
+                             b"\xff")):
+            self.dec.write_text(table, encoding="utf-8")
+            readme.write_bytes(card)
+            items = self.run_collect()
+            self.assertFalse(any(c.get("completed") for c in items))
+            self.assertEqual(self.last_row()["state"], "warn")
+            self.assertTrue(any("合成简历" in c["title"] for c in items))
+        self.dec.write_text(DECISIONS, encoding="utf-8")
+        readme.write_text(CARD, encoding="utf-8")
+        self.assertFalse(any(c.get("completed") for c in self.run_collect()))
+        self.assertEqual(self.last_row()["state"], "ok")
+
+    def test_missing_card_keeps_its_steps_and_empty_due_is_valid(self):
+        self.run_collect()
+        self.dec.write_text(DECISIONS.replace("| 无 |", "||"), encoding="utf-8")
+        (self.card / "README.md").unlink()
+        rows = self.run_collect()
+        self.assertIsNone(next(c["due"] for c in rows if c["source_ref"] == "待我决定·第3项"))
+        self.assertFalse(any(c.get("completed") for c in rows))
+        self.assertEqual(self.last_row()["state"], "warn")
+        (self.card / "README.md").write_text(CARD, encoding="utf-8")
+        self.assertFalse(any(c.get("completed") for c in self.run_collect()))
+
+    def test_empty_next_step_placeholders_ignored_without_dropping_real_or_mixed_actions(self):
+        cases_empty = [
+            "无",
+            "暂无。",
+            "（无）",
+            "无。本人重新提起时再开。",
+            "暂无，等本人后续再看。",
+            "- 无。\n- 暂无待办。",
+        ]
+        for body in cases_empty:
+            _, steps = collect.parse_next_steps(f"# 测试卡\n\n## 下一步\n\n{body}\n")
+            self.assertEqual(steps, [], f"纯占位说明不应生成待办：{body!r}")
+
+        cases_keep = [
+            ("无。但周五前记得补交材料。", ["无。但周五前记得补交材料。"]),
+            ("这三周不用回 4 个问题。", ["这三周不用回 4 个问题。"]),
+            ("1. 暂无。\n2. 周五前把错题过一遍。", ["周五前把错题过一遍。"]),
+        ]
+        for body, want in cases_keep:
+            _, steps = collect.parse_next_steps(f"# 测试卡\n\n## 下一步\n\n{body}\n")
+            self.assertEqual(steps, want, f"真实动作或非纯占位安排不应误删：{body!r}")
+
+    def test_placeholder_card_never_creates_active_todo_or_spurious_close(self):
+        hold = self.root / "职业方向" / "暂缓测试"
+        hold.mkdir(parents=True)
+        (hold / "README.md").write_text("# 暂缓测试\n\n## 下一步\n\n无。本人重新提起时再开。\n", encoding="utf-8")
+        items = self.run_collect()
+        self.assertFalse(any("暂缓测试" in c["title"] for c in items))
+        # 既有真实卡片仍完整保留、未误关
+        self.assertTrue(any("合成简历" in c["title"] for c in items))
+        self.assertFalse(any(c.get("completed") for c in items))
+        # 第二次重复扫描仍稳定、无误报
+        items2 = self.run_collect()
+        self.assertFalse(any("暂缓测试" in c["title"] for c in items2))
+        self.assertFalse(any(c.get("completed") for c in items2))
+
 
 class WritebackTests(AssistantEnv):
     def setUp(self):

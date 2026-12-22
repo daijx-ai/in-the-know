@@ -64,5 +64,78 @@ class CollectTests(Env):
         st = {s["id"]: s for s in xlys.source_status(self.rows(), xlys.load_config())}
         self.assertEqual(st["minutes"]["found"], 0); self.assertIn("不再显示", st["minutes"]["note"])
 
+
+    def test_full_window_is_split_and_deduplicated_before_detail(self):
+        # 模拟服务端最多给前 50 条，第二页即使还有记录也返回 has_more=false。
+        self.lark([dict(token=f"m{i}", title=f"合成录音{i}", start=f"2026.11.0{2+i//12} {i%12:02d}:00:00",
+                        todos=[f"核对材料{i}"]) for i in range(89)])
+        collect.main(["--only", "minutes"])
+        row = next(r for r in self.rows() if r["source"] == "minutes")
+        self.assertEqual(row["state"], "ok", row)
+        snap = json.loads((self.data / "raw/minutes/latest.json").read_text())
+        self.assertEqual(len(snap["minutes"]), 89)
+        self.assertEqual(row["found"], 89)
+        calls = xlys.read_jsonl(self.lark_data.parent / "calls.jsonl")
+        tokens = [k for c in calls if c[1] == "+detail" for k in c[c.index("--minute-tokens")+1].split(",")]
+        self.assertCountEqual(tokens, [f"m{i}" for i in range(89)])
+        self.assertTrue(all("--as" in c and c[c.index("--as")+1]=="user" and c[c.index("--account")+1]=="personal" for c in calls))
+
+    def test_incomplete_pages_or_details_do_not_replace_last_snapshot(self):
+        from unittest.mock import patch
+        latest = self.data / "raw/minutes/latest.json"
+        xlys.write_json(latest, {"previous": True})
+        item = {"token":"missing", "display_info":"合成讨论"}
+        for bad in ({"items":[item],"has_more":True},
+                    {"items":[item],"has_more":True,"page_token":"loop"},
+                    {"items":[item],"has_more":False}, {"has_more":False}, {}):
+            def fake(cfg, op, *args, **kw):
+                return {"ok":True, "data":bad if op=="+search" else {"minutes":[]}}
+            with self.subTest(keys=list(bad)), patch.object(collect, "lark", side_effect=fake):
+                _,r=collect.collect_minutes(xlys.load_config(),xlys.stamp())
+                self.assertEqual(r["state"],"fail")
+                self.assertEqual(xlys.read_json(latest), {"previous": True})
+
+    def test_network_errors_and_recovery(self):
+        from unittest.mock import patch
+        import subprocess,brief,duty
+        self.write_config(sources={"minutes":True,"wechat":False})
+        xlys.write_json(self.data / "duty-notes.json", {"generated": self.NOW})
+        for err in ('{"error":{"type":"network","message":"transport: hidden"}}','dial tcp hidden'):
+            with patch.object(collect.subprocess,"run",return_value=subprocess.CompletedProcess([],4,"",err)):
+                collect.main(["--only","minutes"])
+            row = next(r for r in reversed(self.rows()) if r["source"]=="minutes")
+            self.assertIn("网络",row["note"])
+            self.assertNotIn("JSON",row["note"])
+            self.assertNotIn("hidden",row["note"])
+            note = brief.build(write_latest=False)["stale_note"]
+            self.assertIn("录音",note)
+            self.assertIn("网络",note)
+            self.assertEqual(duty.render_text().count("网络"),1)
+        collect.main(["--only","minutes"])
+        self.assertIsNone(brief.build(write_latest=False)["stale_note"])
+
+    def test_summary_is_traceable_without_inventing_a_speaker(self):
+        self.lark([dict(token="session", title="合成讨论",start="2026.11.08 12:00:00",
+                        todos=["@说话人2 建议改用大展位","确认明日接待人"])])
+        candidates,row = collect.collect_minutes(xlys.load_config(),xlys.stamp())
+        self.assertEqual(row["found"],2)
+        for c in candidates:
+            self.assertEqual(c["whose"],"unsure")
+            self.assertIn("AI 摘要",c["reason"])
+            self.assertIn("说话人待核",c["reason"])
+            self.assertIn("合成讨论",c["source_ref"])
+        self.assertEqual(candidates[0]["source_ref"],"session·合成讨论·0")
+
+    def test_single_dense_day_and_missing_start_time(self):
+        from unittest.mock import patch
+        self.lark([dict(token=f"t{i}",title="合成",start=f"2026.11.08 07:{i:02d}:00",todos=[]) for i in range(51)])
+        _, row = collect.collect_minutes(xlys.load_config(), xlys.stamp())
+        self.assertEqual(row["state"], "ok")
+        self.assertIn("51 段", row["range"])
+        with patch.object(collect, "search_minutes", return_value=[{"token":"t0","display_info":"合成"}]):
+            _, row = collect.collect_minutes(xlys.load_config(), xlys.stamp())
+        self.assertIn("1 段", row["range"])
+        self.assertNotIn("没有录音", row["note"])
+
 if __name__ == "__main__":
     import unittest; unittest.main()

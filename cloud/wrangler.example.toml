@@ -1,0 +1,10 @@
+# 复制到仓库外（例如 ~/Library/Application Support/心里有数/phone-worker/wrangler.toml），改掉三处 <...>，再 wrangler deploy。
+name = "xinliyoushu-phone"
+main = "<本仓库绝对路径>/cloud/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [{ pattern = "<你的子域名，例如 phone.example.com>", custom_domain = true }]
+
+[[kv_namespaces]]
+binding = "FILES"
+id = "<wrangler kv namespace create FILES 打印的 id>"

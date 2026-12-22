@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -79,12 +80,47 @@ def record_decision(title: str, iid: str, text: str) -> str:
     return no
 
 
+INBOUND_SOURCES = ("feishu", "weixin")
+INBOUND_WINDOW = 15 * 60  # 秒
+
+
+def from_real_inbound(text: str) -> bool:
+    """这句话必须是本人刚在飞书或微信里发来的：消息机器人的会话库里，15 分钟内要有一条来自这两个通道的本人消息含这句话。
+
+    起因：2026-12-02 22:36，一个定时任务里的模型自己写出一句“2 按默认”并调用了本脚本，
+    一件要本人决定的事被记成“本人已答”并从清单里消失。定时任务、测试和其他 Agent 的会话都不在这两个通道里。
+    """
+    want = re.sub(r"\s+", "", text or "")
+    db = Path(os.environ.get("XLYS_HERMES_DB") or Path.home() / ".hermes" / "state.db")
+    if not want or not db.is_file():
+        return False
+    until = xlys.now().timestamp() + 60
+    since = until - 60 - INBOUND_WINDOW
+    try:
+        con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return False
+    try:
+        rows = con.execute(
+            "select m.content from messages m join sessions s on s.id = m.session_id "
+            "where m.role = 'user' and s.source in (?, ?) and m.timestamp between ? and ? order by m.timestamp desc limit 50",
+            (*INBOUND_SOURCES, since, until)).fetchall()
+    except sqlite3.Error:
+        return False
+    finally:
+        con.close()
+    return any(want in re.sub(r"\s+", "", c or "") for (c,) in rows)
+
+
 def main(argv=None) -> int:
     text = " ".join(sys.argv[1:] if argv is None else argv)
     pairs = parse(text)
     if not pairs:
         print("没看懂要结哪件。回“1 完成”“2 不用做”“3 周末”“3 12.2”这样的格式。")
         return 2
+    if not from_real_inbound(text):
+        print("没有记录：最近 15 分钟里，飞书和微信都没有收到本人发来的这句话。只有本人直接回复才会记。")
+        return 3
     last = xlys.read_json(xlys.path("push-latest.json")) or {}
     at = xlys.parse_time(last.get("at"))
     if not at or xlys.now() - at > dt.timedelta(hours=36):

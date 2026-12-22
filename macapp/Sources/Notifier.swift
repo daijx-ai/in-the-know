@@ -53,12 +53,12 @@ enum NoticePlanner {
             }
         }
 
-        // 扫描断了：9 点后还没跑成（07:30 那轮该跑完了），一天提醒一次，说清几天没跑、怎么补。
+        // 简报或来源有缺口，9 点后一天提醒一次。
         if brief.staleScan, Calendar.current.component(.hour, from: now) >= 9, s.staleDay != today {
             s.staleDay = today
             if prefs.morning {
-                out.append(Notice(kind: "stale", id: "stale-\(today)", title: "心里有数：每天的扫描没跑成",
-                                  body: brief.staleNote ?? "今天的扫描还没跑成，下面是旧数据"))
+                out.append(Notice(kind: "stale", id: "stale-\(today)", title: "心里有数：简报可能不完整",
+                                  body: brief.staleNote ?? "简报可能不完整，请核对来源。"))
             }
         }
 

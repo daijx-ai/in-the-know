@@ -53,7 +53,7 @@ struct Toast: Equatable {
         case .down(let m): return brief == nil ? "\(m)，正在重试" : "\(m)，下面是上次看到的，先只读"
         case .failed(let m): return m
         case .loading: return nil
-        case .ok: return brief?.staleScan == true ? (brief?.staleNote ?? "今天的扫描还没跑成，下面是旧数据") : nil
+        case .ok: return brief?.staleScan == true ? (brief?.staleNote ?? "简报可能不完整，请核对来源。") : nil
         }
     }
 

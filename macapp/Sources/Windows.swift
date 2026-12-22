@@ -9,7 +9,8 @@ import WebKit
     private var window: NSWindow?
     private var web: WKWebView?
 
-    func show() {
+    /// path 为空是完整视图首页；"time" 是时间去哪了。同一个窗口，换地址。
+    func show(_ path: String = "") {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 800),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -23,7 +24,7 @@ import WebKit
             w.delegate = self
             self.window = w; self.web = web
         }
-        web?.load(URLRequest(url: Env.baseURL))
+        web?.load(URLRequest(url: path.isEmpty ? Env.baseURL : Env.baseURL.appendingPathComponent(path)))
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

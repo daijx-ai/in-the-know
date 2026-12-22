@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """确定性来源采集：朝夕、录音（飞书妙记）、学校资料目录、助理目录与待决清单、邮箱（本机「邮件」应用索引）。不调用 AI，不读微信，全程只读。
 
-用法：python3 scripts/collect.py [--only chaoxi,minutes,files,assistant,mail]
+用法：python3 scripts/collect.py [--only chaoxi,minutes,files,assistant,mail,chats,company,xxt]
 产物（都在本机数据目录）：raw/<来源>/<时间>.json、candidates/<时间>-collect.json、scanlog.jsonl 每来源一行。
 失败的来源写 state=fail 和原因，不沿用旧数字。
 """
@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import xlys  # noqa: E402
+from app import sched_key  # noqa: E402
 
 def guess_dom(text: str, hints: list | None = None) -> str:
     """按 config.json 的 dom_hints 猜领域；都不中算“个人”。"""
@@ -50,24 +51,48 @@ def collect_chaoxi(cfg: dict, ts: str) -> tuple[list, dict, dict]:
     today = xlys.now().date()
     to = today + dt.timedelta(days=cfg.get("chaoxi_days", 7) - 1)
     back = today - dt.timedelta(days=int(cfg.get("chaoxi_back_days", 3)))   # 前几天没勾的，第二天早上问一句
+    # 只核对本地已绑定且本轮应查到的日程。merge 按键更新，缺失也须覆盖旧的勾选。
+    scheduled = (xlys.read_json(xlys.path("state.json")) or {}).get("sched") or {}
+    links = {key: {"date": sc["date"], "completed": None, "observed_at": started}
+             for sc in scheduled.values() if (key := sched_key(sc))
+             and back.isoformat() <= (sc.get("date") or "") <= to.isoformat()}
     try:
         q = run_json([cfg["chaoxi_bin"], "--query", *cfg.get("chaoxi_args", [])],
                      json.dumps({"from": back.isoformat(), "to": to.isoformat()}), timeout=30)
-        if not q.get("ok"):
+        if q.get("ok") is not True:
             raise RuntimeError(q.get("error") or "朝夕返回 ok=false")
     except Exception as e:  # noqa: BLE001
-        return [], {}, xlys.scanlog_row("chaoxi", started, "fail", note=f"朝夕 --query 失败：{e}")
+        return [], links, xlys.scanlog_row("chaoxi", started, "fail", note=f"朝夕 --query 失败：{e}")
     q["_meta"] = {"scanned": xlys.iso(), "from": back.isoformat(), "to": to.isoformat()}
     xlys.write_json(xlys.path("raw", "chaoxi", f"{ts}.json"), q)
-    cands, links = [], {}
+    cands, seen = [], set()
     n_sched = 0
     n_past = 0
     for d in q.get("days", []):
+        skipped = {r.get("id") for r in d.get("skipped", [])}
         for s in d.get("schedule", []):
+            item_id = s.get("id")
+            crid = s.get("capture_request_id") or ""
+            key = crid if crid.startswith("xlys-") else f"cx:{item_id}"
+            link = links.get(key)
+            if link and link["date"] == d.get("date"):
+                # 过去的日期也要核对。缺行、重复命中、跳过或暂定均不是完成证据。
+                if (key in seen or not item_id or item_id in skipped or s.get("date") != d["date"]
+                        or s.get("tentative") is not False or s.get("feishu_readonly") is not False
+                        or not isinstance(s.get("completed"), bool) or s.get("repeat_rule") != "none"
+                        or s.get("occurrence_id") != f"{item_id}:{d['date']}"):
+                    link["completed"] = None
+                else:
+                    link.update(item_id=item_id, time=s.get("time"), completed=s.get("completed"),
+                                revision=s.get("revision"), occurrence_id=s.get("occurrence_id"),
+                                repeat_rule=s.get("repeat_rule"))
+                seen.add(key)
+            if not d.get("date") or item_id in skipped:
+                continue
             if d["date"] < today.isoformat():
                 # 2026-11-25：朝夕顶部只提醒当天过点的事；更早那几天没勾的一次性日程，交给这里第二天早上问一句
-                if (not s.get("completed") and s.get("repeat_rule") in (None, "none") and not s.get("feishu_readonly")
-                        and not s.get("tentative") and not (s.get("capture_request_id") or "").startswith("xlys-")):
+                if (s.get("completed") is False and s.get("repeat_rule") in (None, "none") and not s.get("feishu_readonly")
+                        and not s.get("tentative") and not crid.startswith("xlys-") and item_id and s.get("occurrence_id")):
                     n_past += 1
                     cands.append({
                         "source": "chaoxi", "source_ref": f"日程·{s['occurrence_id']}", "quote": s["title"][:60],
@@ -80,16 +105,14 @@ def collect_chaoxi(cfg: dict, ts: str) -> tuple[list, dict, dict]:
                     })
                 continue
             n_sched += 1
-            crid = s.get("capture_request_id") or ""
-            if crid.startswith("xlys-"):
-                links.setdefault(crid, {"item_id": s["id"], "date": d["date"], "time": s.get("time"),
-                                        "completed": s.get("completed"), "revision": s.get("revision"),
-                                        "occurrence_id": s.get("occurrence_id"), "repeat_rule": s.get("repeat_rule")})
     for c in q.get("checklist", []):
         crid = c.get("capture_request_id") or ""
         if crid.startswith("xlys-"):
+            if crid in links and links[crid].get("date"):
+                links[crid]["completed"] = None
+                continue
             links[crid] = {"item_id": c["id"], "date": None, "time": None, "completed": c.get("completed"),
-                           "revision": c.get("revision"), "checklist": True}
+                           "revision": c.get("revision"), "checklist": True, "observed_at": started}
             continue
         cands.append({
             "source": "chaoxi", "source_ref": f"清单·{c['id']}", "quote": c["title"][:60], "title": c["title"],
@@ -122,17 +145,72 @@ def minute_start(desc: str) -> str | None:
 def lark(cfg: dict, *args: str, timeout: int = 90) -> dict:
     acct = cfg.get("lark_account")
     cmd = [cfg["lark_cli"], "minutes", *args, *(["--account", acct] if acct else []), "--as", "user"]
-    r = run_json(cmd, timeout=timeout)
-    if not r.get("ok"):
-        raise RuntimeError((r.get("error") or {}).get("message") if isinstance(r.get("error"), dict) else str(r.get("error") or r)[:200])
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("飞书请求超时") from None
+    try:
+        r = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        r = None
+    if p.returncode or not isinstance(r, dict) or r.get("ok") is not True:
+        # CLI 失败时常把错误 JSON 写在 stderr。只回传分类，不能把原始链接或令牌写进简报。
+        error = r.get("error") if isinstance(r, dict) else p.stdout
+        reason = xlys.minutes_error(f"{error} {p.stderr}")
+        fallback = f"飞书请求失败（退出码 {p.returncode}）" if p.returncode else "飞书返回的数据不完整"
+        raise RuntimeError(reason or fallback)
     return r
 
 
-def classify_todo(text: str) -> tuple[str, str]:
-    ats = re.findall(r"@([^\s@，,。]+)", text)
-    if ats and not any(a.startswith("说话人1") for a in ats):
-        return "others", f"待办里 @ 了别人（{ats[0]}）——规则初判，等 AI 复核"
-    return "unsure", "还没经过 AI 判断归属"
+def search_minutes(cfg: dict, start: dt.datetime, end: dt.datetime) -> list:
+    """实测单个时间窗在 50 段就可能报 has_more=false。满窗二分，边界按妙记编号去重。"""
+    found = {}
+
+    def read_window(lo, hi):
+        token, seen, rows = None, set(), []
+        while True:
+            args = ["+search", "--owner-ids", "me", "--start", xlys.iso(lo),
+                    "--end", xlys.iso(hi), "--page-size", "30"]
+            if token:
+                args += ["--page-token", token]
+            data = lark(cfg, *args).get("data") or {}
+            page = data.get("items")
+            if not isinstance(page, list) or not isinstance(data.get("has_more"), bool):
+                raise RuntimeError("录音列表或分页信息缺失")
+            if any(not item.get("token") for item in page):
+                raise RuntimeError("录音编号缺失，无法核对")
+            rows.extend(page)
+            if len(rows) >= 50:
+                if hi - lo <= dt.timedelta(seconds=1):
+                    raise RuntimeError("同一秒的录音过多，无法确认已查全")
+                mid = lo + dt.timedelta(seconds=int((hi - lo).total_seconds()) // 2)
+                # 两个子窗都有自己的翻页游标。父窗已经见过的记录同样不能丢。
+                read_window(lo, mid)
+                read_window(mid, hi)
+                break
+            if not data["has_more"]:
+                break
+            token = data.get("page_token")
+            if not page or not token or token in seen:
+                raise RuntimeError("录音列表分页中断，未能查全")
+            seen.add(token)
+        for item in rows:
+            found.setdefault(item["token"], item)
+
+    read_window(start, end)
+    return list(found.values())
+
+
+def classify_todo(text: str, names=None) -> tuple[str, str]:
+    names = xlys.load_config().get("me_names", []) if names is None else names
+    generic = re.compile(r"(?:说话人|发言人|speaker)\s*\d*|所有人|全体成员|大家|all", re.I)
+    ats = re.findall(r"[@＠]\s*((?:说话人|发言人|speaker)\s*\d+|[\w·-]+)", text, re.I)
+    for name in ats:
+        if name in names and not generic.fullmatch(name):
+            return "mine", f"妙记待办点名 @{name}，按分工跟进，未确认本人承诺"
+    if ats and not any(generic.fullmatch(a) for a in ats):
+        return "others", f"AI 摘要提到了 {ats[0]}，归属未确认"
+    return "unsure", "飞书妙记 AI 摘要，说话人待核，尚未确认是你的待办"
 
 
 def collect_minutes(cfg: dict, ts: str) -> tuple[list, dict]:
@@ -140,18 +218,8 @@ def collect_minutes(cfg: dict, ts: str) -> tuple[list, dict]:
     today = xlys.now().date()
     start = today - dt.timedelta(days=cfg.get("minutes_days", 7))
     try:
-        items, token = [], None
-        for _ in range(10):
-            args = ["+search", "--owner-ids", "me", "--start", start.isoformat(),
-                    "--end", (today + dt.timedelta(days=1)).isoformat(), "--page-size", "30"]
-            if token:
-                args += ["--page-token", token]
-            r = lark(cfg, *args)
-            data = r.get("data") or {}
-            items += data.get("items") or []
-            token = data.get("page_token")
-            if not data.get("has_more") or not token:
-                break
+        items = search_minutes(cfg, dt.datetime.combine(start, dt.time(), xlys.TZ),
+                               dt.datetime.combine(today + dt.timedelta(days=1), dt.time(), xlys.TZ))
         minutes = []
         for it in items:
             info = (it.get("display_info") or "").split("\n")[0].strip()
@@ -171,13 +239,18 @@ def collect_minutes(cfg: dict, ts: str) -> tuple[list, dict]:
         for i in range(0, len(need), 10):
             batch = need[i:i + 10]
             r = lark(cfg, "+detail", "--minute-tokens", ",".join(batch), "--todo", timeout=180)
-            for mm in (r.get("data") or {}).get("minutes") or []:
+            details = (r.get("data") or {}).get("minutes") or []
+            if (len(details) != len(batch) or {m.get("minute_token") for m in details} != set(batch)
+                    or any(m.get("error") for m in details)):
+                raise RuntimeError("部分录音未返回待办详情，无法确认已查全")
+            for mm in details:
                 todos = [t.get("content", "") for t in ((mm.get("artifacts") or {}).get("todos") or [])]
                 xlys.write_json(cache_dir / f"{mm['minute_token']}.json",
                                 {"token": mm["minute_token"], "title": mm.get("title"), "todos": todos, "fetched": xlys.iso()})
                 fetched += 1
     except Exception as e:  # noqa: BLE001
-        return [], xlys.scanlog_row("minutes", started, "fail", note=f"lark-cli 读取失败：{e}")
+        reason = str(e) if isinstance(e, RuntimeError) else "无法读取飞书返回的数据"
+        return [], xlys.scanlog_row("minutes", started, "fail", note=reason)
 
     cands, snap = [], []
     n_todo = 0
@@ -187,13 +260,14 @@ def collect_minutes(cfg: dict, ts: str) -> tuple[list, dict]:
         for i, text in enumerate(c.get("todos") or []):
             n_todo += 1
             ref = f"{m['token']}·{m['title']}·{i}"
-            whose, reason = classify_todo(text)
+            whose, reason = classify_todo(text, cfg.get("me_names", []))
             head = text.split("：")[0].strip()
-            rows.append({"source_ref": ref, "content": text})
+            rows.append({"source_ref": ref, "content": text, "basis": "飞书妙记 AI 摘要，说话人待核，未确认"})
             cands.append({
                 "source": "minutes", "source_ref": ref, "quote": text[:60], "title": head[:40] or text[:40],
                 "type": "do", "dom": guess_dom(text + m["title"]), "due": None, "due_note": "", "change": None,
-                "whose": whose, "reason": reason, "confidence": 0.3, "by": "rule",
+                "whose": whose, "reason": reason, "confidence": 0.85 if whose == "mine" else 0.3,
+                "mention": whose == "mine", "by": "rule",
                 "rec": m["title"], "rec_start": m["start"],
             })
         snap.append({**m, "todos": rows})
@@ -201,12 +275,12 @@ def collect_minutes(cfg: dict, ts: str) -> tuple[list, dict]:
     xlys.write_json(xlys.path("raw", "minutes", "latest.json"), {"scanned": xlys.iso(), "minutes": snap})
     starts = sorted(m["start"] for m in minutes if m["start"])
     latest = xlys.parse_time(starts[-1]) if starts else None
-    note = f"最新一段开始于 {latest.strftime('%m/%d %H:%M')}" if latest else "这 7 天没有录音"
-    note += f"；本次新拉 {fetched} 段待办（其余用缓存）。只读，没有改妙记"
-    first = xlys.parse_time(starts[0]) if starts else None
-    rng = f"{first.strftime('%m/%d')} – {latest.strftime('%m/%d %H:%M')} · {len(minutes)} 段" if latest else f"近 {cfg.get('minutes_days', 7)} 天 · 0 段"
+    note = (f"最新一段开始于 {latest:%m/%d %H:%M}" if latest else
+            "没有可核实的录音开始时间" if minutes else "本次查询未找到录音")
+    note += f"；本次获取 {fetched} 段待办详情，其余用缓存。"
+    rng = f"{start:%m/%d} – {today:%m/%d} · {len(minutes)} 段"
     row = xlys.scanlog_row("minutes", started, "ok", range_=rng, read=f"{n_todo} 条 AI 提取的待办",
-                           found=len(cands), note=note)
+                           found=len(cands), note=note, window_checked=True)
     return cands, row
 
 
@@ -276,6 +350,21 @@ def collect_files(cfg: dict, ts: str) -> tuple[list, dict]:
 # ---------------------------------------------------------------- 助理目录与待决清单
 STEP_RE = re.compile(r"^\s*(?:[-*]|\d+[.、)])\s+(.*\S)\s*$")
 TABLE_DUE_RE = re.compile(r"^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})$")
+EMPTY_STEP_EXACT_RE = re.compile(
+    r"^(?:[（(]\s*)?(?:无|暂无|没有|暂无待办|无待办|暂无下一步|无下一步|暂无安排|无安排|none|n/a|-+|—+)(?:\s*[）)])?[。！!？?；;，,\s]*$",
+    re.I,
+)
+EMPTY_STEP_PREFIX_RE = re.compile(r"^(?:无|暂无|暂无待办|无待办|暂无下一步|无下一步)[。，、；：:!！\s]+(.+)$")
+MIXED_ACTION_RE = re.compile(r"(?:但是|但|不过|仍需|记得|务必|先去|改期|截止|提交|补交|更新|联系|发送|确认)")
+
+
+def is_empty_next_step(s: str) -> bool:
+    """只过滤纯“无／暂无／无。……”占位说明；含转折或具体动作的混合段落保留。"""
+    t = (s or "").strip()
+    if not t or EMPTY_STEP_EXACT_RE.match(t):
+        return True
+    m = EMPTY_STEP_PREFIX_RE.match(t)
+    return bool(m and not MIXED_ACTION_RE.search(m.group(1)))
 
 
 def md_plain(s: str) -> str:
@@ -305,17 +394,25 @@ def table_due(raw: str, today: dt.date) -> str | None:
 
 def parse_decisions(text: str, today: dt.date) -> list:
     rows, inside = [], False
+    header = False
     for line in text.splitlines():
         if line.startswith("## "):
             inside = line.strip() == "## 待定"
             continue
         if not inside or not line.lstrip().startswith("|"):
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 5 or not cells[0].isdigit():
+        cells = [c.strip() for c in line.strip()[1:].removesuffix("|").split("|")]
+        if len(cells) >= 5 and cells[1] == "事项" and cells[-1] == "到期":
+            header = True
             continue
+        if cells and all(re.fullmatch(r":?-+:?", c) for c in cells):
+            continue
+        if len(cells) < 5 or not cells[0].isdigit() or not cells[1]:
+            raise ValueError("待定表有残缺的行，请检查编号、事项和到期栏")
         rows.append({"n": int(cells[0]), "title": md_plain(cells[1]), "default": md_plain(cells[3]),
                      "due": table_due(cells[-1], today)})
+    if not header:
+        raise ValueError("没有读到完整的待定表头，请检查事项和到期栏")
     return rows
 
 
@@ -330,10 +427,11 @@ def parse_next_steps(text: str) -> tuple[str, list]:
             continue
         if inside:
             lines.append(line)
-    steps = [md_plain(m.group(1)) for m in (STEP_RE.match(x) for x in lines) if m]
-    if not steps:
+    steps = [s for s in (md_plain(m.group(1)) for m in (STEP_RE.match(x) for x in lines) if m)
+             if not is_empty_next_step(s)]
+    if not steps and not any(STEP_RE.match(x) for x in lines):
         para = md_plain(" ".join(x.strip() for x in lines if x.strip()))
-        steps = [para] if para else []
+        steps = [para] if para and not is_empty_next_step(para) else []
     return title, steps
 
 
@@ -342,6 +440,9 @@ def collect_assistant(cfg: dict, ts: str) -> tuple[list, dict]:
     a = cfg.get("assistant") or {}
     today = xlys.now().date()
     cands, notes, parts_ok = [], [], set()
+    prev = (xlys.read_json(xlys.path("raw", "assistant", "latest.json")) or {}).get("refs") or {}
+    # 一张卡整份没读到时，不能用其他卡的读取成功来证明它的下一步已了结。
+    unread = {old["file"] for ref, old in prev.items() if ref.startswith("事项卡·") and old.get("file")}
     n_dec = n_cards = n_steps = 0
     if a.get("decisions"):
         try:
@@ -367,7 +468,15 @@ def collect_assistant(cfg: dict, ts: str) -> tuple[list, dict]:
                 area, card = readme.parent.parent.name, readme.parent.name
                 if area.startswith("."):
                     continue
-                title, steps = parse_next_steps(readme.read_text(encoding="utf-8"))
+                try:
+                    text = readme.read_text(encoding="utf-8")
+                except (OSError, UnicodeError):
+                    unread.add(str(readme))
+                    continue
+                if str(readme) in unread and not re.search(r"^## 下一步\s*$", text, re.M):
+                    continue
+                unread.discard(str(readme))
+                title, steps = parse_next_steps(text)
                 n_cards += 1
                 for s in steps:
                     n_steps += 1
@@ -379,17 +488,18 @@ def collect_assistant(cfg: dict, ts: str) -> tuple[list, dict]:
                         "whose": "mine", "reason": f"事项卡「{card}」写的下一步", "confidence": 0.9, "by": "rule",
                         "completed": False, "file": str(readme),
                     })
+            if unread:
+                notes.append(f"{len(unread)} 张事项卡没读到完整的下一步，保留原记录")
             parts_ok.add("事项卡")
         else:
             notes.append(f"助理目录不存在：{root}")
     if not parts_ok:
         return [], xlys.scanlog_row("assistant", started, "fail", note="；".join(notes) or "config 里没有填 decisions 和 cards_root")
     # 上次有、这次没有了的：那一行已经拍板挪走，或那条下一步已经从卡片上拿掉 → 记为来源侧已完成（只报一次）
-    prev = (xlys.read_json(xlys.path("raw", "assistant", "latest.json")) or {}).get("refs") or {}
     current = {c["source_ref"]: {k: c[k] for k in ("title", "quote", "type", "dom", "reason", "file")} for c in cands}
     closed = 0
     for ref, old in prev.items():
-        if ref in current or ref.split("·")[0] not in parts_ok:
+        if ref in current or ref.split("·")[0] not in parts_ok or old.get("file") in unread:
             if ref not in current:
                 current[ref] = old   # 这一部分这次没读到：原样带到下次，不当成做完
             continue
@@ -448,8 +558,11 @@ def mail_store(cfg: dict) -> Path | None:
     m = cfg.get("mail") or {}
     if m.get("store"):
         return Path(m["store"]).expanduser()
-    vers = sorted(Path.home().glob("Library/Mail/V*"),
-                  key=lambda p: int(p.name[1:]) if p.name[1:].isdigit() else -1)
+    try:
+        vers = sorted((p for p in (Path.home() / "Library" / "Mail").iterdir() if p.name.startswith("V")),
+                      key=lambda p: int(p.name[1:]) if p.name[1:].isdigit() else -1)
+    except FileNotFoundError:
+        return None
     return vers[-1] / "MailData" / "Envelope Index" if vers else None
 
 
@@ -589,21 +702,26 @@ def collect_mail(cfg: dict, ts: str) -> dict:
     m = cfg.get("mail") or {}
     days = int(m.get("days", 7))
     stale_days = float(m.get("stale_days", 3))
-    store = mail_store(cfg)
-    if store is None or not store.exists():
-        why = "没找到邮件应用的索引（~/Library/Mail/V*/MailData/Envelope Index），可能从没配置过邮件应用" if store is None or not store.parent.parent.exists() \
-            else f"索引不存在：{store}，可能从没配置过邮件应用，或没有“完全磁盘访问”权限"
-        return xlys.scanlog_row("mail", started, "fail", note=why)
-    wake = mail_wake(cfg, store)
+    no_index = "没找到邮件应用的索引，请确认「邮件」已添加邮箱并同步"
     try:
+        store = mail_store(cfg)
+        if store is None:
+            return xlys.scanlog_row("mail", started, "fail", note=no_index)
+        store.stat()
+        wake = mail_wake(cfg, store)
         conn = mail_open_ro(store)
         try:
             got = mail_read(conn, days)
         finally:
             conn.close()
+    except FileNotFoundError:
+        return xlys.scanlog_row("mail", started, "fail", note=no_index)
+    except PermissionError:
+        return xlys.scanlog_row("mail", started, "fail",
+                                note="macOS 拒绝扫描程序读取邮件索引。请检查该程序的「完全磁盘访问权限」")
     except sqlite3.Error as e:
         return xlys.scanlog_row("mail", started, "fail",
-                                note=f"邮件应用的索引打不开：{e}；多半是运行扫描的程序没有“完全磁盘访问”权限")
+                                note=f"邮件应用的索引打不开：{e}")
     except (RuntimeError, OSError) as e:
         return xlys.scanlog_row("mail", started, "fail", note=f"邮件应用的索引读不了：{e}")
     now = xlys.now()
@@ -632,7 +750,7 @@ def collect_mail(cfg: dict, ts: str) -> dict:
 # ---------------------------------------------------------------- main
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", default="chaoxi,minutes,files,assistant,mail")
+    ap.add_argument("--only", default="chaoxi,minutes,files,assistant,mail,chats,company,xxt")
     a = ap.parse_args(argv)
     only = set(a.only.split(","))
     cfg = xlys.load_config()
@@ -663,10 +781,19 @@ def main(argv=None) -> int:
         c, r = collect_assistant(cfg, ts)
         cands += c
         rows.append(r)
+    if "company" in only and cfg["sources"].get("company"):
+        import company
+        rows.append(company.collect(cfg))
+    if "chats" in only and cfg["sources"].get("chats"):
+        import dialogues
+        rows.append(dialogues.collect(cfg))
     if "mail" in only and cfg["sources"].get("mail"):   # 没开就不记行，和以前一样
         rows.append(collect_mail(cfg, ts))
-    if not cfg["sources"].get("xxt"):
-        rows.append(xlys.scanlog_row("xxt", xlys.iso(), "off", note="学习通还没有接入方式"))
+    if "xxt" in only and cfg["sources"].get("xxt"):
+        import chaoxing
+        rows.append(chaoxing.collect(cfg))
+    elif "xxt" in only:
+        rows.append(xlys.scanlog_row("xxt", xlys.iso(), "off", note="未启用学习通"))
     out = xlys.path("candidates", f"{ts}-collect.json")
     xlys.write_json(out, {"generated": xlys.iso(), "by": "collect", "items": cands, "links": links,
                           "sources": sorted(only)})
@@ -675,6 +802,9 @@ def main(argv=None) -> int:
     xlys.prune_raw(14)
     for r in rows:
         print(f"{r['source']:8s} {r['state']:4s} found={r.get('found', 0)} {r.get('read', '')} {r.get('note', '')[:80]}")
+    if "minutes" in only and cfg["sources"].get("minutes"):
+        from notes_check import RECORDING_RULE
+        print(RECORDING_RULE)
     print("candidates →", out)
     return 0
 

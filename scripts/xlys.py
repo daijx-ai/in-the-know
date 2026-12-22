@@ -17,12 +17,12 @@ from pathlib import Path
 TZ = _dt.timezone(_dt.timedelta(hours=8), "Asia/Shanghai")
 SRC_DIR = Path(__file__).resolve().parent.parent
 
-SOURCES = ["chaoxi", "minutes", "files", "wechat", "mail", "assistant", "xxt"]
+SOURCES = ["chaoxi", "minutes", "files", "wechat", "mail", "assistant", "chats", "company", "xxt"]
 SOURCE_NAMES = {"chaoxi": "朝夕", "minutes": "录音（飞书妙记）", "files": "学校资料目录", "wechat": "微信",
-                "mail": "邮箱", "assistant": "助理目录与待决清单", "xxt": "学习通"}
-SOURCE_KIND = {"chaoxi": "日程与清单", "minutes": "语音", "files": "本机文件", "wechat": "群聊", "mail": "邮件", "assistant": "本机文件", "xxt": "课程平台"}
+                "mail": "邮箱", "assistant": "助理目录与待决清单", "company": "公司飞书", "chats": "AI 对话", "xxt": "学习通"}
+SOURCE_KIND = {"chaoxi": "日程与清单", "minutes": "语音", "files": "本机文件", "wechat": "群聊", "mail": "邮件", "assistant": "本机文件", "company": "分配给我的任务", "chats": "本机对话", "xxt": "课程平台"}
 # dbt freshness 式阈值（小时）：超过 warn 变黄，超过 fail 变红
-FRESHNESS = {"chaoxi": (2, 24), "minutes": (24, 72), "files": (26, 72), "wechat": (12, 36), "mail": (26, 72), "assistant": (26, 72), "xxt": (None, None)}
+FRESHNESS = {"chaoxi": (2, 24), "minutes": (24, 72), "files": (26, 72), "wechat": (12, 36), "mail": (26, 72), "assistant": (26, 72), "company": (26, 72), "chats": (26, 72), "xxt": (26, 72)}
 
 TYPES = ["due", "do", "wait", "decide", "ai", "think", "read_learn", "read_opp"]
 DOMS = ["学校", "实习", "学习", "个人", "AI"]
@@ -50,6 +50,14 @@ def parse_time(s: str | None) -> _dt.datetime | None:
     except ValueError:
         return None
     return t if t.tzinfo else t.replace(tzinfo=TZ)
+
+
+def recorded_time(value, now: _dt.datetime) -> _dt.datetime | None:
+    """扫描和游标须有时分；日期不能当成零点的读取记录。"""
+    if not isinstance(value, str) or not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", value):
+        return None
+    t = parse_time(value.replace("Z", "+00:00"))
+    return t.astimezone(TZ) if t and t <= now else None
 
 
 def stamp(t: _dt.datetime | None = None) -> str:
@@ -136,7 +144,10 @@ def read_jsonl(p: Path) -> list:
 DEFAULT_CONFIG = {
     "port": 47817,
     # 默认只接朝夕（装好就能用）；其余来源要在 $DATA/config.json 里自己打开并写好路径。
-    "sources": {"chaoxi": True, "minutes": False, "files": False, "wechat": False, "mail": False, "assistant": False, "xxt": False},
+    "sources": {"chaoxi": True, "minutes": False, "files": False, "wechat": False, "mail": False, "assistant": False, "company": False, "chats": False, "xxt": False},
+    "chat_providers": [],
+    "chat_archives": {},
+    "work_meetings": [],
     "chaoxi_bin": None,  # null = 自动找 ~/Applications 或 /Applications 下的 朝夕.app
     "chaoxi_args": [],  # 隔离验收时为 ["--qa", "--data-dir", "<绝对路径>"]
     "chaoxi_days": 7,
@@ -303,10 +314,24 @@ def rule_matches(rule: dict, item: dict) -> bool:
     return True
 
 
+def invitation(item: dict) -> bool:
+    """群发招募只说明能参加。已认领的任务、个人安排与强制通知保留原归属。"""
+    if item.get("source") not in ("wechat", "mail") or item.get("by") == "user":
+        return False
+    text = " ".join(item.get(k) or "" for k in ("title", "quote", "reason"))
+    if re.search(r"已(?:经)?(?:报名|答应|认领|接单|承诺|参加)|我(?:来|负责|会参加)|必须|务必|全员参加|每个人都|要求提交|指派|指定你|你负责", text):
+        return False
+    return bool(re.search(r"自愿(?:参加|报名|申请|参与)|欢迎(?:大家)?(?:报名|申请|参加)|可(?:以)?报名|开放报名|报名自愿|悬赏.{0,30}(?:截止|评选)|首批评选|[（(]自愿[）)]", text))
+
+
 def bucket(item: dict, state: dict) -> tuple[str, str]:
     """返回 (bucket, reason)。bucket ∈ ledger / tray / read / fold:<group>。任何候选都有去处。"""
     iid = item["id"]
-    if iid in state.get("accepted", {}) or iid in state.get("rescued", {}):
+    if item.get("xxt_progress") and (iid in state.get("reopened", {}) or iid in state.get("kept", {})):
+        return "ledger", "你重新打开了这件事"
+    if (state.get("sched", {}).get(iid) or {}).get("date") or iid in state.get("accepted", {}):
+        return "ledger", "你安排或认领过"
+    if iid in state.get("rescued", {}):
         return ("read" if item.get("type", "").startswith("read_") else "ledger"), "你确认过"
     protected = is_protected(item)
     if iid in state.get("rejected", {}):
@@ -315,6 +340,18 @@ def bucket(item: dict, state: dict) -> tuple[str, str]:
         return "fold:rejected", "你点过“不是我的”"
     whose = item.get("whose") or "unsure"
     reason = item.get("reason") or ""
+    if item.get("source") == "wechat" and item.get("type") in ("wait", "think"):
+        title = item.get("title") or ""
+        if re.search(r"等.{0,14}拉.{0,8}群|拉你进.{0,15}群|已.{0,4}拉.{0,8}群", title) and not re.search(
+                r"提交|交作业|签到|培训|付款|报名|反馈|审核|核对|发言|准备|填写", title):
+            return "fold:past", "只涉及拉群，保留原消息备查"
+    # 核实已结束的旧事项仅供回查。保留仍未到期、已改期或有变更的提醒。
+    due = state.get("dues", {}).get(iid) or item.get("due")
+    if (whose == "past" and item.get("by") == "ai" and reason and not item.get("change")
+            and (not due or due < now().date().isoformat())):
+        return "fold:past", reason
+    if whose in ("mine", "unsure") and (item.get("type") == "read_opp" or invitation(item)):
+        return "read", reason or "可以自行选择是否参加"
     if whose in ("others", "past"):
         if protected:
             return "tray", f"看起来是{'别人的事' if whose == 'others' else '已经过去的事'}（{reason}），但带截止/变更/点名，不折叠"
@@ -330,8 +367,6 @@ def bucket(item: dict, state: dict) -> tuple[str, str]:
         return "read", reason  # 待读不打扰：mine / unsure 都直接进待读
     if whose == "unsure":
         return ("tray" if protected else "fold:unsure"), reason or "看不出是不是你的"
-    if item.get("type", "").startswith("read_"):
-        return "read", reason
     conf = item.get("confidence")
     if conf is not None and conf < MINE_LOW_CONF:
         return "tray", reason or "把握不大，请确认"
@@ -391,39 +426,93 @@ def due_conflicts(items: list) -> list:
 
 
 # ---------------------------------------------------------------- freshness
-def source_status(scanlog: list, cfg: dict, at: _dt.datetime | None = None) -> list:
+def minutes_error(message: str) -> str | None:
+    """兼容旧日志把 stderr 包装成“不是 JSON”的情况。"""
+    if re.search(r"network|transport|dial tcp|timeout|timed out|connection (?:reset|refused)|no such host|网络|请求超时", message, re.I):
+        return "飞书网络连接失败"
+    if re.search(r"授权过期|token expired|invalid_grant|未登录", message, re.I):
+        return "飞书授权过期或未登录"
+    if re.search(r"permission denied|forbidden|权限不足|缺少权限", message, re.I):
+        return "飞书读取权限不足"
+    if re.search(r"rate.limit|请求过于频繁|限流", message, re.I):
+        return "飞书暂时限制了请求频率"
+    return None
+
+
+def source_status(scanlog: list, cfg: dict, at: _dt.datetime | None = None, ledger: dict | None = None) -> list:
     at = at or now()
     out = []
     for sid in SOURCES:
         enabled = cfg["sources"].get(sid, False)
-        rows = [r for r in scanlog if r.get("source") == sid]
+        rows = [r for r in scanlog if isinstance(r, dict) and r.get("source") == sid]
         last = rows[-1] if rows else None
         last_ok = next((r for r in reversed(rows) if r.get("state") in ("ok", "warn")), None)
         s = {"id": sid, "name": SOURCE_NAMES[sid], "kind": SOURCE_KIND[sid]}
-        if not enabled or (last and last.get("state") == "off"):
+        if sid == "wechat" and enabled:
+            import coverage_check  # noqa: PLC0415
+            if ledger is None:
+                ledger = read_json(path("ledger.json")) or {}
+            wx = coverage_check.coverage(ledger, cfg, at, rows)
+            row = last or {}
+            fin = recorded_time(row.get("finished"), at)
+            progress = wx["oldest"] if wx["complete"] and not wx["gap"] else None
+            state = "fail" if wx["failed"] else "ok" if wx["current"] else "warn"
+            visible = coverage_check.visible_read(row, fin)
+            counts_ok = (state != "fail" or visible) and row.get("state") in ("ok", "warn") and fin
+            s.update(state=state, scanned=fmt_mdhm(iso(fin)) if fin else "未知",
+                     visible_at=iso(visible) if visible else None, coverage_at=iso(progress) if progress else None, note=wx["note"], stale=wx["stale"],
+                     can_rescan=bool(wx["groups"]) and not wx["gap"], scan_failed=row.get("state") == "fail",
+                     age_hours=round((at - progress).total_seconds() / 3600, 1) if progress else None,
+                     range=(row.get("range") or "—") if counts_ok else "—",
+                     read=(row.get("read") or "—") if counts_ok else "—",
+                     found=row.get("found", 0) if counts_ok else 0)
+        elif sid == "wechat":
+            s.update(state="off", scanned="—", coverage_at=None, range="—", read="—", found=0, note="微信未启用")
+        elif not enabled or (last and last.get("state") == "off"):
             s.update(state="off", scanned="从未" if not last_ok else fmt_mdhm(last_ok.get("finished")), range="—", read="—", found=0,
                      note=(last or {}).get("note") or "还没有接入方式")
         elif not last:
             s.update(state="fail", scanned="从未", range="—", read="—", found=0, note="还没有扫描过")
         else:
-            fin = parse_time(last.get("finished"))
-            age_h = (at - fin).total_seconds() / 3600 if fin else 1e9
+            fin = recorded_time(last.get("finished"), at)
+            age_h = (at - fin).total_seconds() / 3600 if fin else None
             state = last.get("state", "fail")
             note = last.get("note") or ""
             warn, fail = FRESHNESS.get(sid, (None, None))
             if state in ("ok", "warn"):
-                if fail and age_h > fail:
+                if not fin:
+                    state, note = "warn", "扫描时间缺失或无效。" + note
+                elif fail and age_h > fail:
                     state, note = "fail", f"上次成功扫描已过 {int(age_h)} 小时（超过 {fail} 小时算失效）。" + note
                 elif warn and age_h > warn and state == "ok":
                     state, note = "warn", f"上次扫描已过 {int(age_h)} 小时（超过 {warn} 小时变黄）。" + note
                     s["stale"] = True
-            s.update(state=state, scanned=fmt_mdhm(last.get("finished")), range=last.get("range") or "—",
+            s.update(state=state, scanned=fmt_mdhm(iso(fin)) if fin else "未知", range=last.get("range") or "—",
                      read=last.get("read") or "—", found=last.get("found", 0) if state != "fail" else 0, note=note,
-                     age_hours=round(age_h, 1))
+                     age_hours=round(age_h, 1) if age_h is not None else None)
             if last.get("halted"):
                 s["note"] = note + "（连续 3 天失败，已停用每日扫描，等你处理）"
             if last.get("state") == "fail" and last_ok:
                 s["note"] = note + f"（上次成功是 {fmt_mdhm(last_ok.get('finished'))}，那时的数字不再显示）"
+        if sid == "minutes" and enabled and last and s["state"] != "off":
+            if last.get("state") == "fail":
+                # 旧日志的失败时间只代表一次尝试。简报不透传 CLI 错误或个人标识。
+                why = minutes_error(last.get("note") or "")
+                s["scan_failed"] = True
+                s["warning"] = f"录音更新失败（{why}）。" if why else "飞书录音更新失败。"
+                previous = recorded_time(last_ok.get("finished"), at) if last_ok else None
+                if previous:
+                    s["warning"] += f"上次成功查询在 {previous:%m/%d %H:%M}。"
+                if last.get("halted"):
+                    s["warning"] += "录音连续 3 天失败，请核对每日扫描状态。"
+                if why:
+                    s["note"] = s["warning"] + ("上次的数字不再显示。" if previous else "")
+            elif s["state"] != "ok":
+                s["warning"] = f"录音上次查询在 {s['scanned']}，可能有遗漏。" if fin else "录音更新时间无法核实。"
+            elif not last.get("window_checked") and re.search(r"(?<!\d)50 段$", last.get("range") or ""):
+                s["state"] = "warn"
+                s["warning"] = "录音上次查询达到 50 段，可能没查全。"
+                s["note"] = s["warning"] + s["note"]
         out.append(s)
     return out
 

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>心里有数 · 时间去哪了</title>
+<style>
+:root{
+  --bg:#F5F3EE; --paper:#FFFFFF; --ink:#1B1A17; --ink2:#46443F; --muted:#6F6B63; --faint:#A9A59C; --line:#E4E0D8; --line2:#EEEBE5; --hover:#EFECE6; --hot:#D2462C;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif;
+  --serif:"Songti SC","Noto Serif SC","STSong",serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#141413; --paper:#1D1D1B; --ink:#EDEBE5; --ink2:#C6C2B9; --muted:#A29E95; --faint:#6A675F; --line:#2E2D2A; --line2:#252422; --hover:#24231F; --hot:#EF6A4E;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+body{font-size:14px;line-height:1.55}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+a{color:inherit}
+button:focus-visible,a:focus-visible{outline:2px solid #2F5BD3;outline-offset:3px;border-radius:6px}
+.wrap{max-width:980px;margin:0 auto;padding:0 36px 40px}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:16px;height:52px}
+.hd .brand{font-weight:600}
+.hd a{font-size:13px;color:var(--muted);text-decoration:none}
+.hd a:hover{color:var(--ink)}
+.line{font-family:var(--serif);font-weight:700;font-size:clamp(22px,2.4vw,30px);line-height:1.35;margin:18px 0 6px}
+.warn{margin:0 0 4px;font-size:13px;color:var(--ink2)}
+.warn b{font-weight:600;color:var(--hot)}
+.seg{display:inline-flex;margin:18px 0 12px;background:var(--line2);border-radius:9px;padding:2px}
+.seg button{padding:4px 14px;border-radius:7px;font-size:13px;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.legend{display:flex;flex-wrap:wrap;gap:5px 14px;margin:0 0 10px;font-size:12.5px;color:var(--ink2)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.sw{width:10px;height:10px;border-radius:2px;display:inline-block;flex:none}
+.hatch{background-image:repeating-linear-gradient(135deg,rgba(128,128,128,.6) 0 2px,rgba(128,128,128,.16) 2px 5px)!important}
+.row{display:grid;grid-template-columns:196px 1fr 66px;align-items:center;gap:10px;padding:5px 8px;border-radius:8px;width:100%;box-shadow:inset 0 0 0 1px transparent}
+.row:hover{background:var(--hover)}
+.row[aria-pressed=true]{background:var(--paper);box-shadow:inset 0 0 0 1px var(--line)}
+.row .dl{font-size:13px;white-space:nowrap}
+.row .dl small{color:var(--muted);font-size:12px}
+.row .tot{font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.bar{display:flex;height:22px;border-radius:4px;overflow:hidden;gap:1px}
+.bar i{display:block;height:100%}
+.more{margin:6px 8px;font-size:13px;color:var(--muted);text-decoration:underline}
+.card{background:var(--paper);box-shadow:inset 0 0 0 1px var(--line);border-radius:12px;padding:16px 18px 14px;margin-top:14px}
+.card h2{margin:0 0 2px;font-size:16px;font-weight:650}
+.sum{margin:0 0 12px;font-size:13.5px;color:var(--ink2)}
+.strip{display:grid;gap:1px;margin:4px 0 2px}
+.strip i{display:block;height:26px;border-radius:2px;background:var(--line2)}
+.hours{display:grid;font-size:11px;color:var(--muted);margin-bottom:12px}
+.blk{display:grid;grid-template-columns:96px 148px 1fr;gap:10px;padding:6px 0;border-top:1px solid var(--line2);font-size:13px;align-items:baseline}
+.blk .tm{font-variant-numeric:tabular-nums;white-space:nowrap}
+.blk .ct{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.blk .tt{color:var(--muted)}
+.apps{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line2);color:var(--ink2)}
+.apps b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+.wk{display:grid;grid-template-columns:1fr 90px;gap:10px;padding:5px 0;border-top:1px solid var(--line2);font-size:13.5px}
+.wk span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.note{font-size:12.5px;color:var(--muted);margin-top:18px}
+.empty{margin:40px 0;color:var(--muted)}
+@media(max-width:640px){.wrap{padding:0 16px 30px}.row{grid-template-columns:118px 1fr 56px}.row .dl small{display:block}.blk{grid-template-columns:88px 1fr}.blk .tt{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hd"><div class="brand">心里有数</div><a href="/">回到今天的事</a></div>
+  <h1 class="line" id="line">时间去哪了</h1>
+  <p class="warn" id="warn" hidden></p>
+  <div id="main" hidden>
+    <div class="seg" role="group" aria-label="按天还是按周"><button data-mode="day" aria-pressed="true">按天</button><button data-mode="week" aria-pressed="false">按周</button></div>
+    <div class="legend" id="legend"></div>
+    <div id="rows"></div>
+    <div class="card" id="detail"></div>
+    <p class="note" id="note"></p>
+  </div>
+  <p class="empty" id="empty" hidden></p>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const h=m=>(m/60).toFixed(1);
+const hm=m=>m>=60?(Math.floor(m/60)+' 小时'+(Math.round(m%60)?' '+Math.round(m%60)+' 分':'')):Math.round(m)+' 分';
+let D,ORDER,COL={},mode='day',shown=14,picked=null;
+
+const fold=c=>D.main.includes(c)||c===D.unknown?c:D.other;
+const sw=c=>`<span class="sw ${c===D.unknown?'hatch':''}" style="background:${COL[c]||'transparent'}"></span>`;
+const name=c=>c===D.scatter?'零散切换':c;
+const total=cats=>Object.values(cats).reduce((a,b)=>a+b,0);
+function folded(cats){const o={};for(const c in cats)o[fold(c)]=(o[fold(c)]||0)+cats[c];return o}
+function small(cats){return Object.entries(cats).filter(([c,m])=>fold(c)===D.other&&m>=3).sort((a,b)=>b[1]-a[1])}
+function summary(cats){
+  const f=folded(cats);
+  let s=D.main.filter(c=>f[c]>=3).sort((a,b)=>f[b]-f[a]).slice(0,5).map(c=>`${esc(c)} ${hm(f[c])}`).join('，');
+  const sm=small(cats).map(([c,m])=>`${esc(name(c))} ${hm(m)}`).join('、');
+  if(sm)s+=(s?'；另有':'')+sm;
+  if(f[D.unknown]>=10)s+=`${s?'；':''}${hm(f[D.unknown])}没留下内容`;
+  return s;
+}
+function bar(cats,max){
+  const f=folded(cats);
+  return ORDER.filter(c=>f[c]>0).map(c=>`<i class="${c===D.unknown?'hatch':''}" title="${esc(c)} ${hm(f[c])}" style="width:${f[c]/max*100}%;background:${COL[c]||'transparent'}"></i>`).join('');
+}
+function weekOf(d){const t=new Date(d+'T12:00:00');const wd=(t.getDay()+6)%7;t.setDate(t.getDate()-wd);return t}
+function weeks(){
+  const m=new Map();
+  D.days.forEach(d=>{const w=weekOf(d.d),k=w.toISOString().slice(0,10);
+    if(!m.has(k)){const e=new Date(w);e.setDate(e.getDate()+6);m.set(k,{k,label:`${w.getMonth()+1}月${w.getDate()}日–${e.getMonth()+1}月${e.getDate()}日`,cats:{},n:0})}
+    const x=m.get(k);x.n++;for(const c in d.cats)x.cats[c]=(x.cats[c]||0)+d.cats[c]});
+  return [...m.values()];
+}
+function render(){
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+  const items=mode==='day'?D.days.slice(-shown):weeks();
+  const max=Math.max(...items.map(x=>total(x.cats)),1);
+  const rows=$('rows');rows.innerHTML='';
+  if(mode==='day'&&D.days.length>shown){const b=document.createElement('button');b.className='more';b.textContent='看更早的';b.onclick=()=>{shown+=14;render()};rows.appendChild(b)}
+  items.forEach(x=>{
+    const key=mode==='day'?x.d:x.k,b=document.createElement('button');b.className='row';b.setAttribute('aria-pressed',key===picked);
+    const tag=mode==='day'?(x.d===D.today?` <small>今天${D.asof?'，记到 '+D.asof:''}</small>`:''):` <small>${x.n} 天</small>`;
+    b.innerHTML=`<span class="dl">${esc(x.label)}${tag}</span><span class="bar">${bar(x.cats,max)}</span><span class="tot">${h(total(x.cats))} 小时</span>`;
+    b.onclick=()=>{picked=key;render()};rows.appendChild(b);
+  });
+  const cur=items.find(x=>(mode==='day'?x.d:x.k)===picked)||items[items.length-1];
+  if(cur)(mode==='day'?showDay:showWeek)(cur);
+}
+function showWeek(w){
+  const all=Object.entries(w.cats).filter(([c,m])=>m>=3&&c!==D.unknown).sort((a,b)=>b[1]-a[1]);
+  const un=w.cats[D.unknown]||0;
+  $('detail').innerHTML=`<h2>${esc(w.label)}　${h(total(w.cats))} 小时</h2><p class="sum">${w.n} 天有记录，平均每天 ${h(total(w.cats)/w.n)} 小时</p>`+
+    all.map(([c,m])=>`<div class="wk"><span>${sw(fold(c))} ${esc(name(c))}</span><span>${hm(m)}</span></div>`).join('')+
+    (un>=3?`<div class="wk"><span>${sw(D.unknown)} ${D.unknown}</span><span>${hm(un)}</span></div>`:'');
+}
+function showDay(d){
+  const idx=k=>{let[hh,mm]=k.split(':').map(Number);if(hh<D.day_starts)hh+=24;return hh*6+mm/10};
+  const a=Math.floor(idx(d.slots[0][0])/6)*6,z=Math.ceil((idx(d.slots[d.slots.length-1][0])+1)/6)*6,n=z-a;
+  const cells=Array(n).fill(null);d.slots.forEach(s=>cells[idx(s[0])-a]=s);
+  const strip=cells.map(s=>s?`<i class="${fold(s[2])===D.unknown?'hatch':''}" title="${s[0]} ${esc(name(s[2]))}${s[3]?'：'+esc(s[3]):''}" style="background:${COL[fold(s[2])]||'transparent'};opacity:${Math.max(.35,s[1]/10)}"></i>`:'<i></i>').join('');
+  let hrs='';for(let x=a;x<z;x+=6)hrs+=`<span>${(x/6)%24}</span>`;
+  const bl=[];
+  d.slots.forEach(s=>{const p=bl[bl.length-1],x=idx(s[0]);
+    if(p&&p.c===s[2]&&x-p.e<=2){p.e=x;p.m+=s[1];if(s[3]&&!p.t.includes(s[3]))p.t.push(s[3])}
+    else bl.push({c:s[2],s:x,e:x,m:s[1],t:s[3]?[s[3]]:[]})});
+  const f=x=>String(Math.floor(x/6)%24).padStart(2,'0')+':'+String((x%6)*10).padStart(2,'0');
+  const list=bl.filter(b=>b.m>=5).map(b=>`<div class="blk"><span class="tm">${f(b.s)}–${f(b.e+1)}</span><span class="ct">${sw(fold(b.c))}${esc(name(b.c))}</span><span class="tt">${b.t.length?b.t.slice(0,3).map(esc).join('；')+(b.t.length>3?' 等 '+b.t.length+' 段':''):'这段没有内容记录'}</span></div>`).join('');
+  const apps=d.apps.map(x=>`<span>${esc(x[0])} <b>${hm(x[1])}</b></span>`).join('');
+  $('detail').innerHTML=`<h2>${esc(d.label)}　${h(total(d.cats))} 小时</h2><p class="sum">${summary(d.cats)}</p>
+  <div class="strip" style="grid-template-columns:repeat(${n},1fr)">${strip}</div><div class="hours" style="grid-template-columns:repeat(${n/6},1fr)">${hrs}</div>${list}
+  ${apps?`<div class="apps"><span>在前台的应用</span>${apps}</div>`:''}`;
+}
+async function load(){
+  let r;
+  try{r=await (await fetch('/api/time')).json()}catch(e){r={ok:false,error:'连不上本机服务'}}
+  if(!r.ok||!r.days.length){
+    $('empty').hidden=false;
+    $('empty').textContent=r.ok?'还没有记录。系统的应用使用记录读不到时，需要在“系统设置 › 隐私与安全性 › 完全磁盘访问权限”里允许运行这个服务的应用。':'没读出来：'+r.error;
+    return;
+  }
+  D=r;ORDER=[...D.main,D.other,D.unknown];COL={...D.colors};COL[D.other]='#9a9a9a';
+  const last=D.days.slice(-7),all={};last.forEach(d=>{const f=folded(d.cats);for(const c in f)all[c]=(all[c]||0)+f[c]});
+  const rank=D.main.filter(c=>all[c]).sort((a,b)=>all[b]-all[a]);
+  $('line').textContent=`最近 ${last.length} 天在这台电脑前 ${h(total(all))} 小时`+(rank.length?`，最多的是${rank[0]} ${h(all[rank[0]])} 小时`:'');
+  const s=D.sources||{},w=[];
+  const at=s.usage&&s.usage.last_ok?new Date(s.usage.last_ok):null,age=at?(new Date(D.now)-at)/36e5:1e9;
+  if(age>26)w.push(`<b>系统的应用使用记录${at?'已经 '+Math.floor(age/24)+' 天没读到':'还没读到过'}</b>，下面停在上次存下来的地方`);
+  D.asof=at&&age<=26&&age>0.5?String(at.getHours()).padStart(2,'0')+':'+String(at.getMinutes()).padStart(2,'0'):'';
+  if(s.summaries&&!s.summaries.ok)w.push('<b>没有读到 Codex 的电脑使用记录</b>，只能按应用分');
+  if(!D.has_rules)w.push('还没有归类规则，先按应用分');
+  if(w.length){$('warn').hidden=false;$('warn').innerHTML=w.join('；')}
+  $('legend').innerHTML=ORDER.map(c=>`<span>${sw(c)}${esc(c)}</span>`).join('');
+  $('note').textContent=`只算这台 Mac 上你正在操作的那个窗口，接了几块屏幕都算；手机、别的电脑和离开电脑的时间不在里面。一天从凌晨 ${D.day_starts} 点算起。每件事的时长是按记录估的，一天的总时长是准的。`;
+  const y=D.days.filter(d=>d.d!==D.today);picked=(y[y.length-1]||D.days[D.days.length-1]).d;
+  $('main').hidden=false;render();
+}
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;picked=null;if(mode==='day'){const y=D.days.filter(d=>d.d!==D.today);picked=(y[y.length-1]||D.days[D.days.length-1]).d}render()});
+load();
+</script>
+</body>
+</html>

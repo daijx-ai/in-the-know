@@ -37,28 +37,17 @@ def _short(s: str, limit: int = 120) -> str:
 
 
 def source_gaps() -> list:
-    """最近一次扫描里读不到的来源（微信、邮箱），尤其是系统权限掉了这种不会自己好的。"""
+    """微信缺口已由简报统一说明，不根据缺失游标推断未读时长。"""
+    if not xlys.load_config()["sources"].get("mail"):
+        return []
     rows = xlys.read_jsonl(xlys.path("scanlog.jsonl"))
-    perm, other = [], []
-    for sid, name in (("wechat", "微信"), ("mail", "邮箱")):
-        last = next((r for r in reversed(rows) if r.get("source") == sid), None)
-        if not last or last.get("state") != "fail":
-            continue
-        note = last.get("note") or ""
-        if "Permission" in note or "not permitted" in note or "没找到邮件应用" in note:
-            perm.append(name)
-        else:
-            other.append(f"{name}这次没读成")
-    try:
-        import coverage_check  # noqa: PLC0415
-        n = len(coverage_check.behind())
-        if n and "微信" not in perm:   # 权限掉了时上面已经说过微信读不到
-            other.append(f"微信有 {n} 个群超过一天没读到，今天的清单可能不全")
-    except Exception:  # noqa: BLE001
-        pass
-    if perm:
-        other.insert(0, "和".join(perm) + "没读到（可能漏了新消息）：回电脑打开「系统设置 › 隐私与安全性 › 完全磁盘访问权限」，把 Orca 的开关关掉再打开，然后重开 Orca")
-    return other
+    last = next((r for r in reversed(rows) if isinstance(r, dict) and r.get("source") == "mail"), {})
+    if last.get("state") != "fail":
+        return []
+    note = last.get("note") or ""
+    if "Permission" in note or "not permitted" in note or "没找到邮件应用" in note:
+        return ["邮箱没读到（可能漏了新消息）：回电脑打开「系统设置 › 隐私与安全性 › 完全磁盘访问权限」，把 Orca 的开关关掉再打开，然后重开 Orca"]
+    return ["邮箱这次没读成"]
 
 
 def render(b: dict) -> str:

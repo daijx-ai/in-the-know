@@ -120,7 +120,7 @@ struct Lossy<T: Decodable>: Decodable {
 struct Brief: Decodable, Equatable {
     var generated: String?; var scanAt: String?
     var staleScan: Bool
-    var staleNote: String?      // 扫描没跑成时的整句说明（几天没跑、漏了什么、为什么、怎么补），服务端 brief.stale_scan_note 写
+    var staleNote: String?      // 简报或来源不完整时的说明，由服务端提供
     var handover: String?; var headline: String?
     var counts: Counts
     var next: Item?
@@ -198,8 +198,8 @@ enum ISO {
     }
     static func freshness(_ scan: Date?, now: Date = Date()) -> String? {
         guard let scan else { return nil }
-        if Calendar.current.isDate(scan, inSameDayAs: now) { return "\(clock(scan)) 扫过" }
+        if Calendar.current.isDate(scan, inSameDayAs: now) { return "简报生成于 \(clock(scan))" }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "M-d HH:mm"
-        return "\(f.string(from: scan)) 扫过"
+        return "简报生成于 \(f.string(from: scan))"
     }
 }

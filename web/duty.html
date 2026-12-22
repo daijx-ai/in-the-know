@@ -41,7 +41,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,[tabindex]:focus-visibl
 .answer button{flex:none;font-size:12.5px;text-decoration:underline;opacity:.85}
 #top{view-transition-name:line;margin:22px 0 30px;min-height:calc(clamp(24px,2.5vw,32px) * 1.32 + 24px)}
 .line{font-family:var(--serif);font-weight:700;font-size:clamp(24px,2.5vw,32px);line-height:1.32;margin:0}
-.stale{margin:4px 0 0;font-size:13px;color:var(--ink2);height:20px}
+.stale{margin:4px 0 0;font-size:13px;color:var(--ink2);min-height:20px;line-height:1.55}
 .stale b{font-weight:600;color:var(--hot)}
 .stale button{text-decoration:underline;text-underline-offset:3px;margin-left:8px}
 .line b{color:var(--hot);font-weight:700}
@@ -123,7 +123,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,[tabindex]:focus-visibl
 .stage.big .tm{font-size:15px}
 .stage.big .tm small{font-size:12px}
 .stage.big .tt{font-size:17.5px;font-weight:600;margin-top:1px}
-.stage.big .you{display:-webkit-box}
+.stage.big .you,.roomlist .tag.work-next:not(.done) .you{display:-webkit-box}
 .stage.big .hang{padding-top:38px}
 .stage.big .tag{margin-bottom:24px}
 .flash{animation:flash 1.5s ease-out}
@@ -150,6 +150,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,[tabindex]:focus-visibl
 .hero .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .hero .acts .btn{font-size:14px;padding:8px 16px}
 .hero .why{font-size:12.5px;color:var(--muted);margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line2)}
+.route-source{font-size:12.5px;color:var(--muted);margin:5px 0 0;overflow-wrap:anywhere}
+.hero .route-source{margin-top:10px}
+.route-source a{text-underline-offset:3px}
+.route-source q{display:block;margin-top:3px;color:var(--ink2)}
 .hero .draft{margin:14px 0 0;padding:14px 16px;border-radius:10px;background:var(--bg);white-space:pre-wrap;font-family:var(--sans);font-size:13.5px;line-height:1.65;max-height:34vh;overflow:auto}
 .sec{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.05em;margin:30px 0 8px}
 aside .sec:first-child{margin-top:4px}
@@ -333,7 +337,7 @@ const VIEWS = [["today", "今天"], ["week", "一周"], ["rooms", "房间"], ["r
 const KIND = {decide: "要你拍板", do: "要你动手", confirm: "要你确认一句", know: "知道就行"};
 const WK = "日一二三四五六";
 let D = null, R = {ok: false}, stepDraft = null, view = VIEWS.some(v => v[0] === location.hash.slice(1)) ? location.hash.slice(1) : "today";
-let openId = null, draft = null, showClaims = {}, showMore = {}, showAllNow = false, flashId = null, lastMoved = false;
+let openId = null, draft = null, showClaims = {}, showMore = {}, showBacklog = {}, showAllNow = false, flashId = null, lastMoved = false;
 let scanning = false;
 let sel = new Set(DOMS);
 try { const s = JSON.parse(localStorage.getItem("xlys.rooms") || "null"); if (Array.isArray(s) && s.length) sel = new Set(s.filter(d => DOMS.includes(d))); } catch (e) {}
@@ -397,7 +401,7 @@ function dated() {
 const reads = () => [...D.shelf, ...D.shelf_rest];
 const ghost = f => ({...f, ids: [], ghost: true});
 function findEntry(id) {
-  return [...dated(), ...D.rooms.flatMap(r => [...r.loose, ...r.claims]), ...reads()].find(e => e.id === id) || D.fresh.find(f => f.id === id) || null;
+  return [...dated(), ...(D.backlog || []), ...D.rooms.flatMap(r => [...r.loose, ...r.claims]), ...reads()].find(e => e.id === id) || D.fresh.find(f => f.id === id) || null;
 }
 function timeText(e, withDay) {
   if (!e.at) return "没定日期";
@@ -420,8 +424,8 @@ function tag(e, o = {}) {
     : `<button class="ck" data-act="${e.done ? "reopen" : "done"}" data-ids='${esc(JSON.stringify(e.ids))}' aria-label="${e.done ? "重新打开" : "完成"}：${esc(e.title)}"></button>`;
   const tm = o.noTime ? "" : `<div class="tm">${esc(timeText(e, o.withDay))}${o.noDom ? "" : `<small>${esc(e.dom)}</small>`}</div>`;
   const a = e.advance || {}, n = notes(e);
-  return `<article class="${cls}" style="${style}" data-open="${esc(e.id)}" tabindex="0">${ck}${tm}<div class="tt">${esc(e.title)}</div>
-    ${n ? `<div class="tags">${n}</div>` : ""}${a.you ? `<div class="you"><b>你只需${D.notes_label ? "（" + esc(D.notes_label.split(" ")[0]) + "备的）" : ""} </b>${esc(a.you.replace(/^你只[需要]要?/, ""))}</div>` : ""}${o.meta ? `<div class="meta">${esc(o.meta)}</div>` : ""}</article>`;
+  return `<article class="${cls}${e.work_next ? " work-next" : ""}" style="${style}" data-open="${esc(e.id)}" tabindex="0">${ck}${tm}<div class="tt">${esc(e.title)}</div>
+    ${n ? `<div class="tags">${n}</div>` : ""}${a.you ? `<div class="you"><b>${e.work_next ? "下一步" : "你只需"}${D.notes_label ? "（" + esc(D.notes_label.split(" ")[0]) + "备的）" : ""} </b>${esc(a.you.replace(/^你只[需要]要?/, ""))}</div>` : ""}${o.meta ? `<div class="meta">${esc(o.meta)}</div>` : ""}</article>`;
 }
 /* 一根线：cols 是挂点，每个挂点挂一串事 */
 function stage(id, cols, o = {}) {
@@ -442,11 +446,15 @@ function stage(id, cols, o = {}) {
 /* ---------- 四种摆法 ---------- */
 const hzLabel = () => `${rel(dkey(D.horizon))} ${D.horizon.slice(11, 16)}`;
 function lineHtml() {
+  if (D.stale_note && view === "today" && R.ok) {
+    return (R.stale_from ? md(R.stale_from) + " 的路线" : "今天的路线") + "还有 <b>" + R.open + "</b> 站。";
+  }
   if (view === "today" && R.ok) {
     const day = R.stale_from ? `${md(R.stale_from)} 的那条路` : "今天这条路";
     return R.open ? `${day}还有 <b>${R.open}</b> 站，<span class="rest">其余的我盯着。</span>` : `${day}走完了。<span class="rest">其余的我盯着。</span>`;
   }
   const hl = hzLabel(), mine = D.need.filter(e => !e.done && inScope(e)).length;
+  if (D.stale_note && sel.size === DOMS.length) return esc(D.line);
   if (sel.size === DOMS.length)
     return mine ? `到${hl} 前，只有这 <b>${mine}</b> 件需要你，<span class="rest">其他都不用想。</span>` : `到${hl} 前，没有必须由你处理的事。<span class="rest">线是平的。</span>`;
   const names = DOMS.filter(d => sel.has(d)).join("、"), other = D.need.filter(e => !e.done && !inScope(e)).length;
@@ -460,10 +468,30 @@ function leftText(s) {
 }
 function deadlineText(s) {
   if (!s.deadline) return "";
-  const k = dkey(s.deadline), hm = s.deadline.slice(11, 16) === "23:59" ? "24:00" : s.deadline.slice(11, 16);
-  return `${k === R.day ? "今天" : md(k) + " " + wk(k)} ${hm} 截止`;
+  const k = dkey(s.deadline), hm = s.deadline.slice(11, 16);
+  return `${k === R.day ? "今天" : md(k) + " " + wk(k)}${hm ? " " + hm + " " : ""}截止`;
+}
+function stepNote(s) {
+  if (s.link_note) return s.link_note;
+  return s.item_ids?.length === 0 ? "这一步只记路线，不改总账。" : "当前服务未核实总账关联，请在房间核对。";
+}
+function stepSource(s) {
+  if (!s.source) return "";
+  const label = esc(s.source);
+  let citation = label;
+  if (s.source_url) {
+    try {
+      const url = new URL(s.source_url);
+      if (url.protocol === "https:" && !url.username && !url.password) {
+        citation = `<a href="${esc(url.href)}" rel="noreferrer">${label}</a>`;
+      }
+    } catch { /* 来源地址无效时仍显示出处 */ }
+  }
+  const quote = s.source_quote ? `<q>${esc(s.source_quote)}</q>` : "";
+  return `<p class="route-source">来源 · ${citation}${quote}</p>`;
 }
 function stepButtons(s) {
+  if (s.link_error) return '<button class="btn" data-view="rooms">去房间核对</button>';
   if (s.status !== "open") return `<button class="btn" data-step="${esc(s.id)}" data-status="open">重新打开</button>`;
   const opts = (s.options || []).map(o => `<button class="btn ${o.status === "open" ? "" : "pri"}" data-step="${esc(s.id)}" data-status="${esc(o.status || "done")}" data-answer="${esc(o.label)}">${esc(o.label)}</button>`).join("");
   const art = s.prepared ? `<button class="btn" data-step-art="${esc(s.id)}">${stepDraft && stepDraft.id === s.id ? "收起" : "看我备好的：" + esc(s.prepared_name || "草稿")}</button>` : "";
@@ -482,12 +510,14 @@ function viewToday() {
       <div class="hk"><b>下一步</b> · ${esc(nxt.slot.label)} · ${esc(KIND[nxt.kind])}${nxt.minutes ? ` · 约 ${nxt.minutes} 分钟` : ""}${dl ? `<span class="dl ${nxt.overdue ? "hot" : ""}">${esc(dl)}${lt ? " · " + esc(lt) : ""}</span>` : ""}</div>
       <h2>${esc(nxt.title)}</h2>
       ${nxt.how ? `<p class="how">${esc(nxt.how)}</p>` : ""}
+      ${stepSource(nxt)}
       ${nxt.answer ? `<p class="ans">你答的是：${esc(nxt.answer)}</p>` : ""}
       ${stepDraft && stepDraft.id === nxt.id ? `<pre class="draft">${esc(stepDraft.text)}</pre>` : ""}
+      <p class="why${nxt.link_error ? " hot" : ""}">${esc(stepNote(nxt))}</p>
       <div class="acts">${stepButtons(nxt)}${stepDraft && stepDraft.id === nxt.id ? `<button class="btn" id="copystep">复制</button>` : ""}</div>
       <p class="why">为什么是现在：${esc(nxt.why_here || "")}${nxt.confidence === "unsure" ? "（这一条我拿不准，说明里写了拿不准什么）" : ""}</p></section>`;
   } else {
-    hero = `<section class="hero"><div class="hk"><b>今天这条路走完了</b></div><h2>没有必须由你做的事了。</h2></section>`;
+    hero = `<section class="hero"><div class="hk"><b>这条路走完了</b></div><h2>${R.steps.some(s => !s.item_ids?.length) ? "未关联的步骤只记在路线里，总账没有改动。" : "这条路线上的事项都处理完了。"}</h2></section>`;
   }
   const loose = R.anchors.some(a => typeof a.order !== "number");      // 固定点没给顺序号：不乱插，单独列在路的上面
   const fixed = loose ? `<p class="fixed">今天的固定点：${R.anchors.map(a => `<span><b>${esc(a.time)}</b> ${esc(a.title)}</span>`).join("")}</p>` : "";
@@ -495,10 +525,10 @@ function viewToday() {
     if (x.a) return `<div class="rt anchor"><div class="sl mono">${esc(x.a.time)}</div><i class="dia"></i><div class="bd">${esc(x.a.title)}</div></div>`;
     const s = x.s, dl = deadlineText(s);
     return `<div class="rt ${s.status} ${s.id === R.next ? "next" : ""}" id="st-${esc(s.id)}"><div class="sl">${esc(s.slot.label)}</div>
-      <button class="ck2" data-step="${esc(s.id)}" data-status="${s.status === "open" ? "done" : "open"}" aria-label="${s.status === "open" ? "做完了" : "重新打开"}：${esc(s.title)}"></button>
-      <div class="bd"><div class="tt2">${esc(s.title)}</div><div class="sub2">${esc(KIND[s.kind])}${s.status === "skip" ? " · 不用做" + (s.answer ? "（" + esc(s.answer) + "）" : "") : ""}${dl && s.status === "open" ? ` · <span class="${s.overdue ? "hot" : ""}">${esc(dl)}</span>` : ""}${s.prepared && s.status === "open" ? " · 已备好" : ""}</div></div></div>`;
+      <button class="ck2" ${s.link_error ? "disabled" : ""} data-step="${esc(s.id)}" data-status="${s.status === "open" ? "done" : "open"}" aria-label="${s.status === "open" ? "做完了" : "重新打开"}：${esc(s.title)}"></button>
+      <div class="bd"><div class="tt2">${esc(s.title)}</div><div class="sub2">${esc(KIND[s.kind])} · ${esc(stepNote(s))}${s.status === "skip" ? " · 不用做" + (s.answer ? "（" + esc(s.answer) + "）" : "") : ""}${dl && s.status === "open" ? ` · <span class="${s.overdue ? "hot" : ""}">${esc(dl)}</span>` : ""}${s.prepared && s.status === "open" ? " · 已备好" : ""}</div>${s.id === R.next ? "" : stepSource(s)}</div></div>`;
   }).join("");
-  const said = R.said.length ? `<p class="said">依据：${esc(R.based_on.recap || "没有读到昨晚的复盘")}${R.said.map(q => `「${esc(q)}」`).join("")}</p>` : (R.based_on.recap ? `<p class="said">依据：${esc(R.based_on.recap)}</p>` : `<p class="said">昨晚没有读到复盘录音，这条路只按微信和总账排。</p>`);
+  const said = R.said.length ? `<p class="said">依据：${esc(R.based_on.recap || "没有读到昨晚的复盘")}${R.said.map(q => `「${esc(q)}」`).join("")}</p>` : (R.based_on.recap ? `<p class="said">依据：${esc(R.based_on.recap)}</p>` : `<p class="said">这条路线没有附上昨晚的复盘记录。</p>`);
   const nt = R.not_today.map(n => `<div class="nt"><b>${esc(n.title)}</b><span>${esc(n.why || "")}${n.streak ? "，" + esc(n.streak) : ""}${n.deadline ? "；" + esc(n.deadline) : ""}。</span>${n.next ? `<span class="nx">${esc(n.next)}</span>` : ""}</div>`).join("");
   const w = R.waiting || {}, onMe = (w.on_me || []).map(x => `<div class="wl"><b>${esc(x.who)}</b> 在等你：${esc(x.what)}<small>${x.since ? "从 " + esc(x.since) + " 起" : ""}</small></div>`).join("");
   const onOthers = (w.on_others || []).map(x => `<div class="wl">你在等 <b>${esc(x.who)}</b>：${esc(x.what)}<small>${x.since ? "从 " + esc(x.since) + " 起" : ""}</small></div>`).join("");
@@ -512,7 +542,7 @@ function viewNow() {
   const st = show.length
     ? `<section class="stage big" data-stage="now" data-k="2.2" data-axis><div class="ticks"></div>
         <div style="position:relative"><svg class="rope" aria-hidden="true"><path/></svg>
-        <div class="hangs abs">${show.map(e => `<div class="hang" data-w="${weight(e, heavy).toFixed(2)}" data-at="${e.at < D.now ? "over" : e.at}">${tag(e, {withDay: true})}</div>`).join("")}</div></div></section>`
+        <div class="hangs abs">${show.map(e => `<div class="hang" data-w="${weight(e, heavy).toFixed(2)}" data-at="${e.overdue ? "over" : e.at}">${tag(e, {withDay: true})}</div>`).join("")}</div></div></section>`
     : `<section class="stage big" data-stage="now" data-axis><div class="ticks"></div><div style="position:relative"><svg class="rope" aria-hidden="true"><path/></svg>
         <div class="hangs abs"></div></div><p class="empty" style="padding-top:34px">这条线上现在什么都没挂。可以专心做手上的事。</p></section>`;
   const more = all.length > show.length ? `<button class="more" data-allnow>还有 ${all.length - show.length} 件也在这条线之前</button>` : "";
@@ -535,15 +565,18 @@ function viewWeek() {
 function viewRooms() {
   const rows = D.rooms.filter(r => sel.has(r.dom)).map(r => {
     const fr = D.fresh.filter(f => f.dom === r.dom).map(ghost);
-    const list = [...[...r.done_now, ...r.now, ...r.later, ...fr].sort((a, b) => (a.at || "") < (b.at || "") ? -1 : 1), ...r.loose];
+    const backlog = (D.backlog || []).filter(e => e.dom === r.dom);
+    const list = [...r.now, ...fr, ...r.loose.filter(e => e.work_next), ...r.later, ...r.done_now, ...r.loose.filter(e => !e.work_next)];
     const cap = 8, show = showMore[r.dom] ? list : list.slice(0, cap);
     const st = show.length ? `<div class="roomlist">${show.map(e => tag(e, {withDay: true, noDom: true, noTime: !e.at, light: !e.at})).join("")}</div>`
       : `<p class="empty" style="padding:0">这间是空的。</p>`;
     const claims = showClaims[r.dom] ? `<div class="claims"><span class="h">这几条我拿不准是不是你的。是就点开认领，不是就点“不用做”</span>${r.claims.map(e => tag(e, {noTime: true, light: true})).join("")}</div>` : "";
     return `<div class="roomrow c-${r.color}" id="room-${r.color}"><div class="rh"><b><i></i>${esc(r.dom)}</b><div class="st ${r.now.length ? "busy" : ""}">${esc(r.status)}</div>
       ${list.length > cap ? `<button class="more" data-more="${esc(r.dom)}">${showMore[r.dom] ? "收起" : `还有 ${list.length - cap} 件`}</button>` : ""}
+      ${backlog.length ? `<button class="more" data-backlog="${esc(r.dom)}">${showBacklog[r.dom] ? "收起旧事" : `${backlog.length} 件旧事待核`}</button>` : ""}
       ${r.claims.length ? `<button class="more" data-claims="${esc(r.dom)}">${showClaims[r.dom] ? "收起拿不准的" : `${r.claims.length} 条拿不准`}</button>` : ""}</div>
-      <div style="min-width:0">${st}</div>${claims}</div>`;
+      <div style="min-width:0">${st}</div>${claims}
+      ${showBacklog[r.dom] && backlog.length ? `<div class="claims"><span class="h">已过期且没有新进展，完成情况待核。</span>${backlog.map(e => tag(e, {withDay: true, light: true})).join("")}</div>` : ""}</div>`;
   }).join("");
   return rows || `<p class="empty">一间都没选。在右上角点一下想看的房间。</p>`;
 }
@@ -563,7 +596,7 @@ function sheetHtml() {
   if (a.blocked) dl += `<dt>我做不了</dt><dd>${esc(a.blocked)}</dd>`;
   if (e.note && !a.did) dl += `<dt>备注</dt><dd>${esc(e.note)}</dd>`;
   if (e.quote) dl += `<dt>原话</dt><dd>${esc(e.quote)}</dd>`;
-  const src = `${e.parts ? "合并了 " + e.parts.length + " 条：" + e.parts.join("、") + "。" : ""}来源：${e.src || "微信"}${e.ref ? " · " + e.ref : ""}`;
+  const src = `${e.parts ? "合并了 " + e.parts.length + " 条：" + e.parts.join("、") + "。" : ""}来源：${e.src || "未标明"}${e.ref ? " · " + e.ref : ""}`;
   const btns = isGhost ? `<span class="note">这条是值班时刚看到的，下一轮扫描入账后才能勾。</span>`
     : e.done ? `<button class="btn pri" data-act="reopen" data-ids="${ids}">重新打开</button>`
     : `<button class="btn pri" data-act="done" data-ids="${ids}">${isRead ? "读过了" : "完成"}</button>`
@@ -585,14 +618,16 @@ function render(settle) {
   $("#date").textContent = `${now.getMonth() + 1} 月 ${now.getDate()} 日 周${WK[now.getDay()]} ${D.now.slice(11, 16)}`;
   const live = e => !e.done && inScope(e);
   const counts = {today: R.ok ? R.open : D.need.filter(live).length, week: dated().filter(live).length, rooms: D.rooms.filter(r => sel.has(r.dom)).reduce((s, r) => s + r.open, 0), read: D.shelf.filter(inScope).length};
-  const stale = (D.stale || []).map(x => `${x.name}是 <b>${x.hours} 小时前</b>读的`).join("，");
-  $("#top").innerHTML = `<h1 class="line">${lineHtml()}</h1><p class="stale">${stale ? `${stale}，这句话只算到那时为止。<button id="rescan">${scanning ? "正在读，要几分钟…" : "现在读一遍"}</button>` : ""}</p>`;
+  const stale = (D.stale || []).filter(x => !D.stale_note || !["wechat","minutes"].includes(x.id))
+    .map(x => esc(x.name) + "上次更新在 <b>" + x.hours + " 小时前。</b>").join("");
+  const warning = esc(D.stale_note || "") + stale;
+  $("#top").innerHTML = `<h1 class="line">${lineHtml()}</h1><p class="stale">${warning}${stale ? '<button id="rescan">' + (scanning ? "正在读，要几分钟…" : "现在读一遍") + '</button>' : ""}</p>`;
   $("#seg").innerHTML = VIEWS.map(([k, n], i) => `<button data-view="${k}" aria-pressed="${view === k}" title="按 ${i + 1}">${n}<span class="n">${counts[k]}</span></button>`).join("");
   $("#chips").style.visibility = view === "today" ? "hidden" : "";
   $("#chips").innerHTML = `<span class="lbl">只看</span>` + DOMS.map(d => `<button class="chip c-${COLOR[d]}" data-room="${d}" aria-pressed="${sel.has(d)}"><i></i>${d}</button>`).join("")
     + `<button class="all" data-room="*" ${sel.size < DOMS.length ? "" : "disabled"}>全部</button>`;
   $("#app").innerHTML = view === "week" ? viewWeek() : view === "rooms" ? viewRooms() : view === "read" ? viewRead() : viewToday();
-  $("#foot").innerHTML = `<span>各来源至少读到 ${esc(D.scanned)}</span>${D.gaps.map(g => `<span class="gap">${esc(g)}</span>`).join("")}
+  $("#foot").innerHTML = `<span>简报生成时间 ${D.notes_at ? esc(D.notes_at.slice(0, 16).replace("T", " ")) : "未知"}</span>${D.gaps.map(g => `<span class="gap">${esc(g)}</span>`).join("")}
     <span>${D.counts.folded} 条判断为别人的事或已过去，已折叠</span><a href="/list">全部清单</a><button id="refresh">重新读一遍</button>`;
   const sh = $("#sheet");
   sh.hidden = !openId; sh.innerHTML = openId ? sheetHtml() : "";
@@ -723,6 +758,7 @@ document.addEventListener("click", async ev => {
   if (b && b.dataset.view) return go(b.dataset.view);
   if (b && b.dataset.room) return void morph(() => { toggleRoom(b.dataset.room); render(true); }, true);
   if (b && b.dataset.more) { const k = b.dataset.more; return void morph(() => { showMore[k] = !showMore[k]; render(true); }); }
+  if (b && b.dataset.backlog) { const k = b.dataset.backlog; return void morph(() => { showBacklog[k] = !showBacklog[k]; render(true); }); }
   if (b && b.dataset.claims) { const k = b.dataset.claims; return void morph(() => { showClaims[k] = !showClaims[k]; render(true); }); }
   if (b && "allnow" in b.dataset) return void morph(() => { showAllNow = true; render(true); });
   if (b && b.dataset.act) {
@@ -752,10 +788,21 @@ document.addEventListener("click", async ev => {
   if (b && b.id === "copy") { await navigator.clipboard.writeText(draft.text); return toast("已复制。发不发、发给谁，由你来。"); }
   if (b && b.dataset.step) {
     const st = b.dataset.status, id = b.dataset.step;
-    try { const r = await api("/api/route", {id, status: st, answer: b.dataset.answer || null}); stepDraft = null;
-      toast(st === "done" ? "这一站走完了" : st === "skip" ? "记下了，这一站不用走" : b.dataset.answer ? "记下了" : "重新打开了");
+    const step = R.steps.find(s => s.id === id);
+    if (!step || step.link_error) return toast(step ? stepNote(step) : "路线已更新，请刷新。");
+    const expected = [R.route_day, R.generated, step.item_ids];
+    b.disabled = true;
+    try {
+      const r = await api("/api/route", {id, status: st, answer: b.dataset.answer || null, expected});
+      stepDraft = null;
+      const msg = st === "done" ? "这一站走完了" : st === "skip" ? "这一站不用走" : b.dataset.answer ? "已记下回答" : "重新打开了";
+      if (!step.link_note && step.item_ids?.length !== 0) toast("已提交路线操作，总账结果未核实，请在房间核对。");
+      else toast(step.item_ids.length ? msg : msg + "。只记路线，总账未改。");
       const d = await api("/api/duty"); await morph(() => { R = r; D = d; render(true); }, true);
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      toast(e.message);
+      await load(false).catch(() => {});
+    } finally { b.disabled = false; }
     return;
   }
   if (b && b.dataset.stepArt) {
@@ -770,7 +817,7 @@ document.addEventListener("click", async ev => {
     try {
       const r = await api("/api/refresh", {wechat: true}), w = r.wechat || {};
       if (w.state !== "started") return toast("没能启动：" + (w.note || "原因不明"));
-      scanning = true; render(true); toast("已经开始读录音和微信、排今天的路，大约十几分钟，好了这页会自己换。");
+      scanning = true; render(true); toast("已启动每日扫描，路线生成后这页会更新。");
       let n = 0; const iv = setInterval(async () => { n++; const x = await api("/api/route").catch(() => null); if ((x && x.ok && !x.stale_from) || n > 50) { clearInterval(iv); scanning = false; load(true); } }, 30000);
     } catch (e) { toast(e.message); }
     return;
@@ -779,9 +826,9 @@ document.addEventListener("click", async ev => {
     if (scanning) return;
     try {
       const r = await api("/api/refresh", {wechat: true}), w = r.wechat || {};
-      if (w.state !== "started") return toast("没能让它去读微信：" + (w.note || "原因不明"));
-      scanning = true; render(true); toast(`已经让它去读微信，大约 ${w.minutes || 15} 分钟，读完这页会自己更新。`);
-      let n = 0; const iv = setInterval(async () => { n++; const d = await api("/api/duty").catch(() => null); if (d && (!(d.stale || []).length || n > 40)) { clearInterval(iv); scanning = false; D = d; render(false); } }, 30000);
+      if (w.state !== "started") return toast("每日扫描未启动：" + (w.note || "原因不明"));
+      scanning = true; render(true); toast(`已启动每日扫描，大约 ${w.minutes || 15} 分钟，读完这页会自己更新。`);
+      let n = 0; const iv = setInterval(async () => { n++; const d = await api("/api/duty").catch(() => null); if (d && ((!(d.stale || []).length && !d.stale_note) || n > 40)) { clearInterval(iv); scanning = false; D = d; render(false); } }, 30000);
     } catch (e) { toast(e.message); }
     return;
   }
@@ -790,7 +837,7 @@ document.addEventListener("click", async ev => {
     try {
       await api("/api/refresh", {wechat: false});
       for (let i = 0; i < 60; i++) { await new Promise(r => setTimeout(r, 1500)); const s = await api("/api/refresh"); if (!s.running) break; }
-      toast("朝夕、录音、学校资料已重读。微信要等每天 7:30 那一轮。");
+      toast("已请求刷新本机来源，本次不读取微信。");
     } catch (e) { toast(e.message); }
     return load(true);
   }
@@ -815,10 +862,10 @@ askI.addEventListener("keydown", async ev => {
     box.innerHTML = `<p>${esc(r.say)}</p>${btn}<button id="shut">好</button>`;
     $("#shut").onclick = () => { box.hidden = true; askI.value = ""; };
     if ($("#show")) $("#show").onclick = () => {
-      const e = r.entry, v = (e.type || "").startsWith("read_") ? "read" : e.at ? "week" : "rooms";
+      const e = r.entry, v = (e.type || "").startsWith("read_") ? "read" : e.at && !e.backlog ? "week" : "rooms";
       box.hidden = true; askI.value = "";
       if (!sel.has(e.dom)) toggleRoom(e.dom);
-      if (v === "rooms" && e.claim) showClaims[e.dom] = true; else if (v === "rooms") showMore[e.dom] = true;
+      if (v === "rooms" && e.backlog) showBacklog[e.dom] = true; else if (v === "rooms" && e.claim) showClaims[e.dom] = true; else if (v === "rooms") showMore[e.dom] = true;
       view === v ? morph(() => { flashId = e.id; render(true); }) : go(v, e.id);
     };
     const keep = $("#keep");

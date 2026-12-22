@@ -68,6 +68,7 @@ struct Main {
         popover.delegate = self
         let host = NSHostingController(rootView: PopoverView(store: store, actions: PopoverActions(
             openFull: { [weak self] in self?.popover.performClose(nil); self?.full.show() },
+            openTime: { [weak self] in self?.popover.performClose(nil); self?.full.show("time") },
             openSettings: { [weak self] in self?.popover.performClose(nil); self?.settings.show() },
             quit: { NSApp.terminate(nil) })))
         host.sizingOptions = [.preferredContentSize]
@@ -147,7 +148,7 @@ struct Main {
             }
             if args.contains("--undo") { await store.undo(); Log.info("调试 undo → \(store.toast?.text ?? "")") }
             if args.contains("--refresh") { await store.refresh(); Log.info("调试 refresh 结束 → 还要你：\(store.needCount)") }
-            if let w = value("--open")?.first { w == "full" ? full.show() : settings.show(); Log.info("调试 open \(w)") }
+            if let w = value("--open")?.first { w == "full" ? full.show() : w == "time" ? full.show("time") : settings.show(); Log.info("调试 open \(w)") }
         }
     }
 }

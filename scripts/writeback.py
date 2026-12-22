@@ -7,6 +7,7 @@
 什么算“对得上”：
   1. 这条本来就是这张卡的“下一步”（来源是 助理目录 · 事项卡·<领域>/<事项>·…）；
   2. 别的来源的事，标题或原话里出现了 config.json 里 assistant.card_keywords 给这张卡配的关键词。
+  同一层同时指向多张卡时不代选，归属待确认的记录先不写。动态文件缺失时不新建，恢复后下次清点再试。
 
 开关：config.json 里 assistant.writeback=true 且填了 assistant.cards_root 才做。merge.py 合并完会调用；
 也可以单独跑：python3 scripts/writeback.py [--dry-run]
@@ -14,7 +15,10 @@
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import datetime as dt
+import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -26,15 +30,23 @@ CARD_PREFIX = "事项卡·"
 
 def card_of(it: dict, keywords: dict) -> tuple[str | None, bool]:
     """返回（<领域>/<事项>，是不是这张卡自己的下一步）。"""
-    for r in it.get("refs") or [{"source": it.get("source"), "source_ref": it.get("source_ref")}]:
+    cards = set()
+    for r in it.get("refs") or [it]:
         ref = str(r.get("source_ref") or "")
         if r.get("source") == "assistant" and ref.startswith(CARD_PREFIX):
-            return ref[len(CARD_PREFIX):].rsplit("·", 1)[0], True
-    text = f"{it.get('title') or ''}{it.get('quote') or ''}"
-    for card, kws in (keywords or {}).items():
-        if any(k and k in text for k in kws):
-            return card, False
-    return None, False
+            cards.add(ref[len(CARD_PREFIX):].rsplit("·", 1)[0])
+    own = bool(cards)
+    if not own:
+        title, quote = it.get("title") or "", it.get("quote") or ""
+        cards = {card for card, kws in (keywords or {}).items()
+                 if any(k and (k in title or k in quote) for k in kws)}
+    if len(cards) != 1:
+        return None, False
+    card = cards.pop()
+    parts = card.split("/")
+    if len(parts) != 2 or any(not p or p.startswith(".") for p in parts):
+        return None, False
+    return card, own
 
 
 def md(d: str | None) -> str:
@@ -45,20 +57,30 @@ def src_name(it: dict) -> str:
     return xlys.SOURCE_NAMES.get(it.get("source"), it.get("source") or "未知来源")
 
 
-def events_for(it: dict, own: bool, done: bool, since: str) -> list:
+def events_for(it: dict, own: bool, done: bool, since: str, legacy_until: str = "") -> list:
     """一条总账记录现在能记的变化：[(去重键, 一句话)]。"""
     iid, title = it["id"], it.get("title") or "（没有标题）"
     out = []
     if not own and (it.get("first_seen") or "") >= since:
         due = f"，截止 {md(it['due'])}" if it.get("due") else ""
         out.append((f"{iid}:new", f"新进一条“{title}”{due}（来源：{src_name(it)}）"))
+    visits, last = {}, {}
     for h in it.get("history") or []:
         if (h.get("at") or "") < since:
             continue
-        if h.get("field") == "due":
-            out.append((f"{iid}:due:{h.get('new')}", f"“{title}”的截止从 {md(h.get('old'))} 改到 {md(h.get('new'))}（{h.get('src') or src_name(it)}）"))
-        elif h.get("field") == "change" and h.get("new"):
-            out.append((f"{iid}:change:{h['new']}", f"“{title}”有变更：{h['new']}（{h.get('src') or src_name(it)}）"))
+        field, value = h.get("field"), h.get("new")
+        if field not in ("due", "change") or (field == "change" and not value):
+            continue
+        if field in last and last[field] == value:
+            continue
+        last[field] = value
+        # 旧键只认新值。改回同一天也要记，但不为升级重放旧历史。
+        key = f"{iid}:{field}:{value}"
+        visits[key] = visits.get(key, 0) + 1
+        if visits[key] > 1 and (h.get("at") or "") > legacy_until:
+            key += f":#{visits[key]}"
+        detail = f"的截止从 {md(h.get('old'))} 改到 {md(value)}" if field == "due" else f"有变更：{value}"
+        out.append((key, f"“{title}”{detail}（{h.get('src') or src_name(it)}）"))
     if done:
         out.append((f"{iid}:done", f"“{title}”已了结"))
     return out
@@ -69,12 +91,22 @@ def run(dry: bool = False) -> list:
     a = cfg.get("assistant") or {}
     if not a.get("writeback") or not a.get("cards_root"):
         return []
+    import app  # noqa: PLC0415  延迟导入：只在真要写回时才需要 state
+    # 每日扫描和手动刷新都可能调用 merge，在同一把锁里核对回执、追加并保存。
+    with nullcontext() if dry else app.LOCK:
+        return _writeback(a, app, dry)
+
+
+def _writeback(a: dict, app, dry: bool) -> list:
     root = Path(a["cards_root"]).resolve()
     led = xlys.read_json(xlys.path("ledger.json")) or {}
-    import app  # noqa: PLC0415  延迟导入：只在真要写回时才需要 state
     st = app.load_state()
-    mem = xlys.read_json(xlys.path("writeback.json")) or {}
-    first = "seen" not in mem
+    receipt = xlys.path("writeback.json")
+    first = not receipt.exists()
+    mem = {} if first else xlys.read_json(receipt)
+    if not first and (not isinstance(mem, dict) or not isinstance(mem.get("seen"), list)):
+        raise ValueError("写回回执无法读取，已暂停追加。请先恢复本机 writeback.json。")
+    legacy_until = mem.get("legacy_until", mem.get("updated")) or ""
     seen = set(mem.get("seen") or [])
     since = mem.get("since") or xlys.iso(xlys.now() - dt.timedelta(hours=24))
     today = xlys.now().strftime("%Y-%m-%d")
@@ -83,28 +115,41 @@ def run(dry: bool = False) -> list:
         card, own = card_of(it, a.get("card_keywords"))
         if not card:
             continue
-        if xlys.bucket(it, st)[0].startswith("fold"):
-            continue   # 折叠掉的（别人的事、已过去的、你说过不是你的）不往卡片里记
+        if xlys.bucket(it, st)[0] not in ("ledger", "read"):
+            continue   # 带截止日期的别人的事仍可能在待确认区，不能据此写成自己的进展
         done = app.is_done(it, st, led)[0]   # 自动了结（state.auto）和手动完成一样，记一次“已了结”
-        for key, text in events_for(it, own, done, since):
+        target = root / card / "动态.md"
+        for key, text in events_for(it, own, done, since, legacy_until):
             if key in seen:
                 continue
-            seen.add(key)
             if first and key.endswith(":done"):
+                seen.add(key)
                 continue   # 第一次运行：以前就了结的只记账，不补写
-            target = (root / card / "动态.md").resolve()
-            if root not in target.parents or not target.is_file():
-                continue   # 卡片没有动态文件就不替它新建
-            by_file.setdefault(target, []).append(f"- {today} 《心里有数》清点：{text}。")
-            written.append(f"{card}：{text}")
-    if dry:
-        return written
-    for target, lines in by_file.items():
+            by_file.setdefault(target, {})[key] = (card, text)
+    for target, batch in by_file.items():
+        if not target.is_file() or target.resolve() != target:
+            continue   # 不跨卡跟随链接，也不把没写成的变化记作成功
         old = target.read_text(encoding="utf-8")
-        with open(target, "a", encoding="utf-8") as f:
-            f.write(("" if old.endswith("\n") or not old else "\n") + "\n".join(lines) + "\n")
-    xlys.write_json(xlys.path("writeback.json"), {"since": since if first else mem.get("since"), "updated": xlys.iso(),
-                                                  "seen": sorted(seen)})
+        lines = []
+        for key, (card, text) in batch.items():
+            # 内容与事件标记一起追加。落盘后若回执保存中断，下次只补回执。
+            marker = f"<!-- xlys:{hashlib.sha256(key.encode()).hexdigest()[:24]} -->"
+            if marker not in old:
+                lines.append(f"- {today} 《心里有数》清点：{text}。 {marker}")
+                written.append(f"{card}：{text}")
+        if dry:
+            continue
+        if lines:
+            # 只追加，不创建；检查后文件被移走或换成链接也不能写到别处。
+            fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(("" if old.endswith("\n") or not old else "\n") + "\n".join(lines) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+        seen.update(batch)
+    if not dry:
+        xlys.write_json(receipt, {"since": since, "updated": xlys.iso(),
+                                  "legacy_until": legacy_until, "seen": sorted(seen)})
     return written
 
 

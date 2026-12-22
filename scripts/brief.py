@@ -8,7 +8,7 @@
   stale    过点了，待你确认：过点超过 3 天、没有了结证据、也没有新动静
   settled  已替你结掉：scripts/settle.py 按证据自动了结的，保留 7 天、可逐条撤回
 
-范围同值班简报（scripts/duty.py）：到下一次交接前要你的，加上交接当天就到点的。
+范围同值班简报（scripts/duty.py）：到下一次交接前要你的，加上交接当天就到点的，以及未定日期、可以提前准备的公司分工。
 分组看 duty-notes.json 里 advance[<id>].actor（AI 写），没有时按下面 group_of() 的确定性规则兜底。
 每次生成都原子写一份 $DATA/brief-latest.json（外盘拔掉时原生应用读它）；XLYS_BRIEF_NO_WRITE=1 或 --no-write 关掉。
 
@@ -32,7 +32,6 @@ import xlys  # noqa: E402
 GROUPS = [("you", "需要你动手"), ("say", "等你一句话"), ("ai", "AI 可以接着做"), ("wait", "在等别人"),
           ("stale", "过点了，待你确认"), ("settled", "已替你结掉")]
 ACTORS = ("you", "say", "ai", "wait")
-STALE_DAYS = 3        # 过点超过这么多天、又没有新动静的，进“核不到”
 SETTLED_DAYS = 7      # 自动了结的保留这么多天可见
 _AI_HINT = re.compile(r"(交给|让)\s*(Claude|Codex)", re.I)
 
@@ -40,6 +39,8 @@ _AI_HINT = re.compile(r"(交给|让)\s*(Claude|Codex)", re.I)
 # ---------------------------------------------------------------- 分组规则
 def group_of(e: dict) -> str:
     """没有 AI 写的 actor 时的兜底（确定性，和 prompts/extract.md 第 7 步说的一致）。"""
+    if e.get("claim"):
+        return "say"
     a = e.get("advance") or {}
     if a.get("actor") in ACTORS:
         return a["actor"]
@@ -51,29 +52,6 @@ def group_of(e: dict) -> str:
     if _AI_HINT.search(you):
         return "ai"
     return "you"
-
-
-def last_motion(ids: list, items: dict) -> dt.datetime | None:
-    """这件事最近一次“有新动静”：新进总账、来源里新出现一处说法、截止或变更改了。
-
-    不看 last_seen：本机文件和朝夕每轮都会被重新看到，那不算动静。
-    """
-    ts = []
-    for i in ids:
-        it = items.get(i) or {}
-        ts.append(it.get("first_seen"))
-        ts += [r.get("first_seen") for r in it.get("refs") or []]
-        ts += [h.get("at") for h in it.get("history") or []]
-    ts = [t for t in (xlys.parse_time(x) for x in ts if x) if t]
-    return max(ts) if ts else None
-
-
-def is_stale(e: dict, items: dict, now: dt.datetime) -> bool:
-    at = xlys.parse_time(e.get("at"))
-    if not at or at >= now - dt.timedelta(days=STALE_DAYS):
-        return False
-    m = last_motion(e.get("ids") or [e["id"]], items)
-    return not (m and m >= now - dt.timedelta(days=STALE_DAYS))
 
 
 # ---------------------------------------------------------------- 组装
@@ -94,19 +72,20 @@ def sched_label(date: str | None, time: str | None, now: dt.datetime) -> str:
 
 
 def scheduled_of(ids: list, st: dict, now: dt.datetime) -> dict | None:
-    """这件事在朝夕里排在哪天（state["sched"]，只认写进了朝夕、有 request_id 的）。bundle 只有一个成员会有。"""
+    """这件事在朝夕里排在哪天（state["sched"]，只认确实写进了朝夕的：有 request_id，或改的是朝夕原有日程）。bundle 只有一个成员会有。"""
     for i in ids:
         sc = st["sched"].get(i) or {}
-        if sc.get("request_id"):
+        if sc.get("request_id") or sc.get("native"):
             return {"date": sc.get("date"), "time": sc.get("time") if sc.get("date") else None,
                     "label": sched_label(sc.get("date"), sc.get("time"), now)}
     return None
 
 
-def native_chaoxi(ids: list, items: dict, st: dict) -> bool:
-    """本来就是朝夕里的事（朝夕清单 / 朝夕日程扫进来的）：时间在朝夕里改，这里不另建一条。"""
-    return any(((items.get(i) or {}).get("chaoxi") or {}).get("item_id") and not (st["sched"].get(i) or {}).get("request_id")
-               for i in ids)
+def native_checklist(ids: list, items: dict, st: dict) -> bool:
+    """朝夕清单里原有的事（没有日期）：朝夕接口给它加了日期就撤不回清单，所以这里不给改期，请在朝夕里排。
+    朝夕原有的日程（带日期）可以改期：直接改朝夕里那一条（app.native_schedule）。"""
+    return any((cx := (items.get(i) or {}).get("chaoxi") or {}).get("item_id") and cx.get("kind") != "schedule"
+               and not (st["sched"].get(i) or {}).get("request_id") for i in ids)
 
 
 def _item(e: dict, key: str, now: dt.datetime, horizon: dt.datetime, disp: dict, st: dict, items: dict) -> dict:
@@ -114,22 +93,25 @@ def _item(e: dict, key: str, now: dt.datetime, horizon: dt.datetime, disp: dict,
     ids = e.get("ids") or [e["id"]]
     due = e.get("at")
     at = xlys.parse_time(due)
+    clock = e.get("clock")
     when = e.get("when") or "没定日期"
     sch = scheduled_of(ids, st, now)
     if sch and sch["date"]:   # 排进朝夕的：时间以排的为准（bundle 里 AI 写的时刻也不盖它）
-        at = duty.moment(sch["date"], sch["time"])
+        clock = sch["time"]
+        at = duty.moment(sch["date"], clock)
         due, when = xlys.iso(at), "已排 " + sch["label"]
     d = dispatch.view(disp.get(e["id"]), now)
     art = artifact_of(a.get("artifact")) or (artifact_of(d.get("result_path")) if d["status"] == "done" else None)
     acts = ["done", "skip"]
-    if not native_chaoxi(ids, items, st):
+    if not native_checklist(ids, items, st):
         acts.append("reschedule")
     if key in ("you", "say", "ai") and d["status"] != "running":
         acts.append("dispatch")
     if art:
         acts.append("open_artifact")
+    you = "请确认这件事是不是你的。" if e.get("claim") else e.get("schedule_note") or a.get("you") or e.get("work_next")
     return {"id": e["id"], "title": e["title"], "dom": e.get("dom") or "个人", "when": when,
-            "due": due, "overdue": bool(at and at < now), "did": a.get("did"), "you": a.get("you"),
+            "due": due, "overdue": duty.passed(at, clock, now), "did": a.get("did"), "you": you,
             "blocked": a.get("blocked"), "artifact": art, "evidence": None, "actions": acts, "dispatch": d, "scheduled": sch}
 
 
@@ -149,7 +131,7 @@ def _settled(st: dict, live: set, now: dt.datetime, disp: dict, notes: dict) -> 
         due = xlys.parse_time(r.get("due"))
         art = artifact_of((adv.get(via) or {}).get("artifact"))
         rows.append({"id": via, "title": r.get("title") or via, "dom": r.get("dom") or "个人",
-                     "when": duty.when_label(due, due.strftime("%H:%M") if due and due.strftime("%H:%M") != "23:59" else None, now) if due else "没定日期",
+                     "when": duty.when_label(due, due.strftime("%H:%M") if due and len(r["due"]) > 10 and due.strftime("%H:%M") != "23:59" else None, now) if due else "没定日期",
                      "due": r.get("due"), "overdue": False, "did": (adv.get(via) or {}).get("did"), "you": None, "blocked": None,
                      "artifact": art, "evidence": r.get("evidence"),
                      "actions": ["reopen"] + (["open_artifact"] if art else []),
@@ -161,30 +143,6 @@ def _settled(st: dict, live: set, now: dt.datetime, disp: dict, notes: dict) -> 
     return rows, ids
 
 
-def stale_scan_note(gen: dt.datetime | None, now: dt.datetime) -> str:
-    """每天的 AI 扫描没跑成时的那一句（推送、文字版值班简报、菜单栏共用）：
-    几天没跑、这期间漏了什么、知道的话为什么没跑、要你做什么。微信只在 AI 扫描里读，所以漏的是微信。"""
-    if gen:
-        g = gen.astimezone(xlys.TZ)
-        days = (now.date() - g.date()).days
-        last = ("昨天" if days == 1 else f"{g.month}/{g.day}") + g.strftime(" %H:%M")
-        was = ("上次是 " if last[0].isdigit() else "上次是") + last
-        head = (f"今天的扫描还没跑成，{was}" if days <= 1 else f"每天的扫描已经 {days} 天没跑成，{was}")
-        head += f"。{last} 之后的微信还没读过，下面可能漏了新的事。"
-    else:
-        head = "每天的扫描还没跑成过，下面没有微信里的事。"
-    why, do = "", "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。"
-    mark = xlys.path("scan-running")   # 扫描第 0 步建、最后一步删；留了一小时以上 = 上一轮半路断了
-    pre = xlys.read_json(xlys.path("scan-precheck.json")) or {}   # scripts/scan_needed.py 每次到点检查时写
-    pre_at = xlys.parse_time(pre.get("at"))
-    if mark.exists() and now.timestamp() - mark.stat().st_mtime >= 3600:
-        why = "上一轮扫描开始后没跑完，可能卡住了。"
-    elif pre.get("code") == 2 and pre_at and pre_at.astimezone(xlys.TZ).date() == now.date():
-        why = f"今天 {pre_at.astimezone(xlys.TZ):%H:%M} 到点检查时连不上模型服务，没有启动。"
-        do = "等网络好了，" + do
-    return head + why + do
-
-
 def _raw(d: dict) -> tuple[dict, dict]:
     """返回 (brief, {条目 id: (组, [成员 id])})。成员 id 只在内部用，不进合同。"""
     now = xlys.parse_time(d["now"])
@@ -194,12 +152,15 @@ def _raw(d: dict) -> tuple[dict, dict]:
     disp = dispatch.load()
     groups = {k: [] for k, _ in GROUPS}
     idmap = {}
-    for e in d["need"] + d["soon"]:
+    work = [e for r in d["rooms"] for e in r["loose"] if e.get("work_next")]
+    for e in d["need"] + d["soon"] + d.get("backlog", []) + work:
         if e.get("done"):
             continue
         st_d = dispatch.view(disp.get(e["id"]), now)["status"]
-        if is_stale(e, items, now):
+        if e.get("backlog"):
             key = "stale"
+        elif e.get("work_next") and not e.get("at"):
+            key = "ai"  # 可提前准备，未约定日期，不计入当天要他动手的数量
         elif st_d in ("running", "done"):
             key = "ai"    # 已经交给 AI 在做、或做完了草稿待看
         else:
@@ -225,22 +186,20 @@ def _raw(d: dict) -> tuple[dict, dict]:
 
     handover = duty.when_label(horizon, horizon.strftime("%H:%M"), now)
     parts = ([f"{counts['you']} 件要你动手"] if counts["you"] else []) + ([f"{counts['say']} 件等你一句话"] if counts["say"] else [])
-    line = f"到{handover} 前，" + ("，".join(parts) if parts else "没有必须由你处理的事") + "。"
+    scope = "已收录的事项里" if d.get("stale_note") or d.get("gaps") else ""
+    line = f"到{handover} 前，" + ("，".join(parts) if parts else scope + "没有必须由你处理的事") + "。"
     later = [x for x in pool if x["due"] and xlys.parse_time(x["due"]) > horizon]
     if later:
         line += f"其中 {len(later)} 件是{duty.when_label(horizon, None, now)}到点的，要准备的话今天动手。"
-    gen = xlys.parse_time(notes.get("generated"))
-    # 没开每天的 AI 扫描（只接朝夕）时没有“今天的扫描”可言，不提示旧数据。
-    stale = bool(xlys.load_config().get("automation_id")) and not (gen and gen.astimezone(xlys.TZ).date() == now.date())
-    b = {"ok": True, "generated": xlys.iso(now), "scan_at": notes.get("generated"),
-         "stale_scan": stale, "stale_note": stale_scan_note(gen, now) if stale else None,
+    b = {"ok": True, "generated": xlys.iso(now), "scan_at": d.get("notes_at"),
+         "stale_scan": bool(d.get("stale_note")), "stale_note": d.get("stale_note"),
          "handover": handover, "headline": line, "counts": counts, "next": nxt,
          "groups": [{"key": k, "title": t, "items": groups[k]} for k, t in GROUPS]}
     return b, idmap
 
 
 def all_entries(d: dict) -> list:
-    out = list(d["need"]) + list(d["soon"])
+    out = list(d["need"]) + list(d["soon"]) + list(d.get("backlog", []))
     for r in d["rooms"]:
         for k in ("later", "loose", "claims"):
             out += r[k]
@@ -302,22 +261,27 @@ def resolve_when(when: str | None, date: str | None = None, time: str | None = N
     raise app.ActionError("改期要选：今晚 / 明天 / 本周末 / 下周一 / 选日期")
 
 
-def _run(steps: list) -> int:
+def run_actions(steps: list) -> int:
     """按顺序调 app.apply_action(id, 动作, payload)；中途失败就把已经做的撤回去再报错。"""
     n = 0
     try:
         for i, action, payload in steps:
             app.apply_action(i, action, payload)
             n += 1
-    except Exception:
-        for _ in range(n):
-            app.undo()
+    except Exception as err:
+        for undone in range(n):
+            try:
+                app.undo()
+            except Exception as rollback_error:
+                raise app.ActionError(f"部分操作失败，还有 {n - undone} 条未能撤回，请核对总账和朝夕。") from rollback_error
+        if n and isinstance(err, (app.ActionError, app.ChaoxiError)):
+            raise type(err)(f"第 {n + 1} 条失败，已撤回前 {n} 条。{err}") from err
         raise
     return n
 
 
 def _each(ids: list, action: str, payload: dict | None) -> int:
-    return _run([(i, action, payload) for i in ids])
+    return run_actions([(i, action, payload) for i in ids])
 
 
 def act(iid: str | None, what: str, body: dict | None = None) -> dict:
@@ -330,6 +294,12 @@ def act(iid: str | None, what: str, body: dict | None = None) -> dict:
         st = app.load_state()
         led = app.load_ledger()
         items = app.all_items(led, st)
+        # 值班页为展示会过滤不在当前列表里的成员，动手前还要看原分组。
+        targets = {k for k, (key, _) in idmap.items() if key == "stale"} if what == "settle_stale_all" else {iid}
+        if what != "reopen":
+            for group in duty.load_notes()["bundles"]:
+                if group.get("id") in targets and any(m not in items for m in group.get("ids") or []):
+                    raise app.ActionError("简报分组里有事项在总账中缺失，未修改，请先核对。")
         if what == "settle_stale_all":
             stale = [x for x in idmap.items() if x[1][0] == "stale"]
             ids = [i for _, (_, m) in stale for i in m if i in items and i not in st["skip"]]
@@ -356,7 +326,9 @@ def act(iid: str | None, what: str, body: dict | None = None) -> dict:
             else:
                 if key is None or key == "settled":
                     raise app.ActionError(f"简报里没有这件没了结的事：{iid}")
-                todo = [m for m in members if m in items and not app.is_done(items[m], st, led)[0]]
+                if not members or any(m not in items for m in members):
+                    raise app.ActionError("这件事尚未关联总账，未修改。")
+                todo = [m for m in members if not app.is_done(items[m], st, led)[0]]
                 if what == "done":
                     n = _each(todo, "done", None)
                     label = f"完成了：{_title(iid, b)}"
@@ -377,7 +349,7 @@ def act(iid: str | None, what: str, body: dict | None = None) -> dict:
 def _reschedule(iid: str, members: list, todo: list, items: dict, st: dict, body: dict) -> tuple[int, str]:
     """改期 = 排进朝夕的某一天。一件事在朝夕里只有一条：
 
-    - 单条：app.apply_action(schedule)；排过的走 update，没排过的 capture。
+    - 单条：app.apply_action(schedule)；朝夕原有的日程、排过的都走 update，没排过的 capture。
     - bundle：只给一个成员建朝夕日程（已经排过的那个成员优先，否则第一个没做完的），
       所有成员记同样的 dues，让值班简报把这件事整体挪到那天。
     朝夕写失败：apply_action 抛错、本地不改；后面的 setdue 不会跑。
@@ -385,13 +357,18 @@ def _reschedule(iid: str, members: list, todo: list, items: dict, st: dict, body
     date, time = resolve_when(body.get("when"), body.get("date"), body.get("time"))
     if not todo:
         raise app.ActionError("这件事的各部分都已经做完了")
-    if native_chaoxi(members, items, st):
-        raise app.ActionError("这件事本来就在朝夕里，时间请在朝夕里改")
-    holder = next((m for m in todo if (st["sched"].get(m) or {}).get("request_id")), todo[0])
+    if native_checklist(members, items, st):
+        raise app.ActionError("这件事在朝夕清单里还没有日期，请在朝夕里给它排日期")
+    sched = lambda m: (st["sched"].get(m) or {}).get("request_id") or (st["sched"].get(m) or {}).get("native")
+    holder = (next((m for m in todo if sched(m)), None)
+              or next((m for m in todo if app.native_schedule(items[m], st)), None) or todo[0])
     steps = [(holder, "schedule", {"date": date, "time": time, "duration": 0})]
     if len(members) > 1:
         steps += [(m, "setdue", {"date": date}) for m in members if m in items]
-    n = _run(steps)
+    n = run_actions(steps)
+    sc = app.load_state()["sched"].get(holder) or {}
+    if sc.get("native"):   # 改的是朝夕原有那条：没给时刻就沿用原来的
+        return n, f"已改到 {sched_label(date, sc.get('time'), xlys.now())} · 朝夕里那条也改了"
     return n, f"已排进朝夕：{sched_label(date, time, xlys.now())}"
 
 

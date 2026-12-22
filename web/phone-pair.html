@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>在手机上看 · 心里有数</title>
+<style>
+:root{--bg:#F6F5F1;--paper:#FFFFFF;--ink:#1C1B19;--ink2:#4A4843;--muted:#8A867E;--line:#E6E3DC;--warn:#9A6B0C;--ok:#2E8B57;--fail:#C2412D;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#161614;--paper:#1E1E1B;--ink:#ECEAE4;--ink2:#C4C1B9;--muted:#8C8981;--line:#2E2D29;--warn:#E0A84A;--ok:#5DBB86;--fail:#E06A52}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.6}
+.wrap{max-width:620px;margin:0 auto;padding:40px 24px 60px}
+h1{font-size:22px;margin:0 0 6px}
+.sub{color:var(--ink2);margin:0 0 24px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-bottom:16px}
+.pair{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+canvas{width:200px;height:200px;image-rendering:pixelated;background:#fff;border-radius:8px;flex:none}
+ol{margin:0;padding-left:20px}
+li{margin:4px 0}
+.pw{font-family:var(--mono);font-size:22px;letter-spacing:.06em;margin:2px 0 0}
+.url{font-family:var(--mono);font-size:15px;overflow-wrap:anywhere}
+.k{color:var(--muted);font-size:13px}
+.note{color:var(--warn);font-size:13px;margin:12px 0 0}
+.ok{color:var(--ok)}.fail{color:var(--fail)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>在手机上看心里有数</h1>
+  <p class="sub">电脑开着时定时更新，合上后手机上保留最后一版。内容在这台电脑上加密，传到网上的是一串乱码，没有口令谁也看不了。</p>
+
+  <div id="none" class="card" hidden>
+    <p id="none-text">手机页还没配好，要先做一次设置（步骤见项目说明里的「在手机上看」一节）。</p>
+  </div>
+
+  <div id="ready" hidden>
+    <div class="card pair">
+      <canvas id="qr" width="200" height="200" aria-label="扫码打开手机页"></canvas>
+      <div>
+        <ol>
+          <li id="step1">用手机浏览器（华为浏览器的「扫一扫」、相机都行，别用微信）扫左边的码，打开手机页。</li>
+          <li>先在浏览器菜单里把它添加到桌面。</li>
+          <li>从桌面图标打开，输入下面的口令。这台手机会记住，以后点图标就能看。</li>
+        </ol>
+      </div>
+    </div>
+    <div class="card">
+      <div class="k">网址</div>
+      <div id="url" class="url"></div>
+      <div class="k" style="margin-top:12px">口令（大小写、横线都不影响）</div>
+      <div id="pw" class="pw"></div>
+      <p class="note">口令就是钥匙，别截图发给别人。手机丢了或口令被别人看到，就在终端跑 python3 scripts/snapshot.py rotate 换一个。</p>
+    </div>
+    <div class="card">
+      <div class="k">最近一次更新</div>
+      <div id="state"></div>
+    </div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"
+        integrity="sha384-mZT2gIty7ZDdOGkxfP6joZcYdMW1Jvj9dRlfpTmaJAKKXTqzygtB22k7FLe+KZC1" crossorigin="anonymous"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+function drawQR(text) {
+  const c = $("qr"), g = c.getContext("2d");
+  if (typeof qrcode !== "function") {   // 二维码库没加载到（这台电脑可能没联网）：换成手动打开的说法
+    c.hidden = true;
+    $("step1").textContent = "二维码没加载出来，在手机浏览器里打开下面的网址。";
+    return;
+  }
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  const n = q.getModuleCount(), quiet = 3, cell = Math.floor(c.width / (n + quiet * 2)), off = Math.floor((c.width - cell * n) / 2);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) g.fillRect(off + k * cell, off + r * cell, cell, cell);
+}
+function when(iso) { const d = new Date(iso); return (d.getMonth() + 1) + "/" + d.getDate() + " " + d.toTimeString().slice(0, 5); }
+function why(err) {
+  err = err || "";
+  if (/HTTP 401/.test(err)) return "云上的上传令牌和这台电脑对不上";
+  if (/HTTP 404/.test(err)) return "网址上找不到手机页的云端程序，可能被删了或网址填错了";
+  if (/HTTP 5\d\d/.test(err)) return "Cloudflare 那边暂时出错，下一轮会自动再试";
+  if (/HTTP \d+/.test(err)) return "云上拒绝了这次上传（" + err + "）";
+  if (/timed out|timeout/i.test(err)) return "连接超时，电脑可能没联网";
+  if (/not known|nodename|resolve/i.test(err)) return "找不到网址，电脑可能没联网";
+  if (/refused|Tunnel connection|Remote end closed|EOF occurred|unreachable|No route|reset by peer/i.test(err))
+    return "连不上网。开着代理软件的话，看看它是不是退出了；修好后下一轮会自动再传";
+  if (/钥匙串/.test(err)) return err;
+  return "出了意外的错（" + err + "）";
+}
+function line(cls, text) { return Object.assign(document.createElement("div"), { className: cls, textContent: text }); }
+fetch("/api/phone").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((p) => {
+  if (!p.ok) { $("none").hidden = false; return; }
+  $("ready").hidden = false;
+  $("url").textContent = p.url;
+  $("pw").textContent = p.passphrase;
+  drawQR(p.url + "/");
+  const s = $("state"), last = p.last, okAt = p.last_ok_at || (last && last.ok ? last.at : null);
+  const since = okAt ? (Date.now() - new Date(okAt)) / 6e4 : null;
+  const hours = (m) => m < 90 ? Math.round(m) + " 分钟" : Math.round(m / 60) + " 小时";
+  s.append(!last ? line("", "还没传过：手机现在打开是空的，等第一次传上去再看。")
+    : !last.ok ? line("fail", when(last.at) + " 没传上去，手机上看到的还是" + (okAt ? " " + when(okAt) + " " : "更早") + "那一版。原因：" + why(last.error))
+    : p.enabled && since > 45 ? line("fail", "已经 " + hours(since) + "没传上去了（上次 " + when(okAt) + "）。电脑睡着过就正常；如果电脑一直开着，定时更新可能停了，在终端跑 python3 scripts/snapshot.py enable 重新打开。")
+    : line("ok", when(last.at) + " 已传上去"));
+  s.append(line("k", p.enabled ? "电脑开着时每 " + p.every_min + " 分钟更新一次。" : "定时更新没打开，手机页不会自己更新。"));
+}).catch(() => {
+  $("none").hidden = false;
+  $("none-text").textContent = "读不到本机状态：确认菜单栏里的心里有数在运行，再刷新这一页。";
+});
+</script>
+</body>
+</html>

@@ -10,6 +10,7 @@ import json
 import math
 import os
 import random
+import re
 import string
 import subprocess
 import sys
@@ -22,7 +23,7 @@ import xlys  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 UNDO_MAX = 50
-SRC_SHORT = {"chaoxi": "朝夕", "minutes": "录音", "files": "学校资料目录", "wechat": "微信", "mail": "邮箱", "assistant": "助理目录", "xxt": "学习通", "manual": "随手记"}
+SRC_SHORT = {"chaoxi": "朝夕", "minutes": "录音", "files": "学校资料目录", "wechat": "微信", "mail": "邮箱", "assistant": "助理目录", "company": "公司飞书", "chats": "AI 对话", "xxt": "学习通", "manual": "随手记"}
 class _Lock:
     """进程内可重入，再加一把跨进程的文件锁：每日扫描里跑的 settle.py 和本地服务是两个进程，都会读改写 state.json。"""
 
@@ -108,17 +109,57 @@ def all_items(led: dict, st: dict) -> dict:
     return items
 
 
+def scheduled_completion(iid: str, st: dict, led: dict) -> bool | None:
+    """只认当前排期那一次。None 表示没有可靠证据，不能当作未勾或已勾。"""
+    sc = st["sched"].get(iid) or {}
+    link = led.get("links", {}).get(sched_key(sc)) or {}
+    day, item_id = sc.get("date"), link.get("item_id")
+    if not item_id or link.get("date") != day or not isinstance(link.get("completed"), bool):
+        return None
+    if sc.get("item_id") and item_id != sc["item_id"]:
+        return None
+    if day:
+        if (link.get("repeat_rule") != "none" or link.get("occurrence_id") != f"{item_id}:{day}"
+                or link.get("checklist")):
+            return None
+    elif not link.get("checklist"):
+        return None
+    # 旧版关联没有查询时间。重新打开或撤销后，必须有更晚的查询才可再认定完成。
+    observed = link.get("observed_at")
+    reopened = st["reopened"].get(iid)
+    kept = (st["kept"].get(iid) or {}).get("at")
+    # 撤销自动了结只撤本地状态。朝夕可能还留着那次自动打的勾。
+    if kept and kept >= (sc.get("at") or "") and kept > (reopened or "") and link["completed"]:
+        return None
+    if reopened and (not observed or observed <= reopened):
+        return None
+    if observed and observed < (sc.get("at") or ""):
+        return None
+    return link["completed"]
+
+
+def schedule_note(iid: str, st: dict, led: dict, today: str) -> str:
+    sc = st["sched"].get(iid) or {}
+    if sc.get("date") and sc["date"] < today and scheduled_completion(iid, st, led) is None:
+        return "朝夕的完成状态未核实，暂留待办。"
+    return ""
+
+
 def is_done(it: dict, st: dict, led: dict) -> tuple[bool, str | None]:
     iid = it["id"]
     if iid in st["done"]:
         return True, st["done"][iid].get("at")
     if iid in st.get("auto", {}):   # 有证据、被自动了结的（scripts/settle.py）：和完成同义，可 reopen
         return True, st["auto"][iid].get("at")
-    sc = st["sched"].get(iid)
-    if sc:
-        link = led.get("links", {}).get(sc.get("request_id"))
-        if link and link.get("completed"):
+    if iid in st["sched"]:
+        if iid in st["skip"]:
+            return False, None
+        if scheduled_completion(iid, st, led) is True:
             return True, None
+    receipt = it.get("xxt_progress") or {}
+    if (it.get("whose") == "past" and receipt.get("status") in ("已提交", "已批阅", "待批阅", "已完成")
+            and not st.get("reopened", {}).get(iid) and not st.get("kept", {}).get(iid)):
+        return True, None  # 只改变本地显示。用户的朝夕日程和手动状态保留。
     if it.get("src_done"):
         ro = st["reopened"].get(iid)
         if ro and (it.get("last_seen") or "") <= ro:
@@ -129,8 +170,23 @@ def is_done(it: dict, st: dict, led: dict) -> tuple[bool, str | None]:
 
 def latest_raw(source: str) -> dict | None:
     d = xlys.path("raw", source, "x").parent
+    if source in ("chats", "company", "minutes", "xxt"):
+        return xlys.read_json(d / "latest.json")
     files = sorted(f for f in d.glob("2*.json"))
     return xlys.read_json(files[-1]) if files else None
+
+
+def sched_key(sc: dict) -> str | None:
+    """state["sched"] 一条在 ledger["links"] 里的键：自己写进朝夕的按 request_id；朝夕原有日程改期的按 cx:<item_id>。"""
+    if sc.get("request_id"):
+        return sc["request_id"]
+    return "cx:" + sc["item_id"] if sc.get("native") and sc.get("item_id") else None
+
+
+def native_schedule(it: dict, st: dict) -> bool:
+    """朝夕里本来就有的、带日期的日程（不是心里有数写进去的）：改期就直接改朝夕里这一条，不另建。"""
+    cx = it.get("chaoxi") or {}
+    return bool(cx.get("item_id") and cx.get("kind") == "schedule" and not (st["sched"].get(it["id"]) or {}).get("request_id"))
 
 
 def chaoxi_link(it: dict, st: dict) -> dict | None:
@@ -138,6 +194,8 @@ def chaoxi_link(it: dict, st: dict) -> dict | None:
     sc = st["sched"].get(it["id"])
     if sc and sc.get("request_id"):
         return {"target": {"capture_request_id": sc["request_id"]}, "kind": "captured", "date": sc.get("date")}
+    if sc and sc.get("native") and sc.get("item_id"):
+        return {"target": {"item_id": sc["item_id"]}, "kind": "schedule", "item_id": sc["item_id"], "date": sc.get("date")}
     cx = it.get("chaoxi")
     if cx and cx.get("item_id"):
         return {"target": {"item_id": cx["item_id"]}, "kind": cx.get("kind", "checklist"), "item_id": cx["item_id"],
@@ -146,6 +204,12 @@ def chaoxi_link(it: dict, st: dict) -> dict | None:
 
 
 # ---------------------------------------------------------------- view
+def item_bucket(it: dict, st: dict) -> tuple[str, str]:
+    if it.get("source") == "manual":
+        return ("read" if it["type"].startswith("read_") else "ledger"), "你自己记的"
+    return xlys.bucket(it, st)
+
+
 def build_view() -> dict:
     cfg = xlys.load_config()
     led = load_ledger()
@@ -154,15 +218,12 @@ def build_view() -> dict:
     today = at.date()
     items = all_items(led, st)
     scanlog = xlys.read_jsonl(xlys.path("scanlog.jsonl"))
-    sources = xlys.source_status(scanlog, cfg, at)
+    sources = xlys.source_status(scanlog, cfg, at, led)
 
     page_items, reads, tray, folded = [], [], [], {k: [] for k in xlys.FOLD_GROUPS}
     done_map, done_today = {}, []
     for it in sorted(items.values(), key=lambda x: x.get("first_seen") or ""):
-        if it.get("source") == "manual":
-            b, reason = ("read" if it["type"].startswith("read_") else "ledger"), "你自己记的"
-        else:
-            b, reason = xlys.bucket(it, st)
+        b, reason = item_bucket(it, st)
         src = SRC_SHORT.get(it["source"], it["source"])
         extra = [r for r in it.get("refs", []) if r.get("source") != it["source"]]
         if b == "ledger":
@@ -176,6 +237,14 @@ def build_view() -> dict:
                 ref = f"「{it['rec']}」"
             elif it["source"] == "chaoxi":
                 ref = "朝夕清单"
+            if it.get("chat_progress"):
+                import dialogues
+                evidence = it["chat_progress"]
+                origin = dialogues.PROVIDERS.get(evidence["ref"].split(":")[0], "AI 对话")
+                if it["source"] == "chats":
+                    ref = origin + " · " + (evidence.get("at") or "消息时间待核")
+                else:
+                    src += " + " + origin
             if extra:
                 src += " + " + " + ".join(sorted({SRC_SHORT.get(r["source"], r["source"]) for r in extra}))
                 ref += " · " + " · ".join(r["source_ref"] for r in extra)
@@ -185,6 +254,8 @@ def build_view() -> dict:
                   "src": src, "ref": ref, "quote": it.get("quote") or "", "history": it.get("history") or [],
                   "chaoxi": bool(chaoxi_link(it, st)), "reason": reason,
                   "capNote": f"来自心里有数 · {SRC_SHORT.get(it.get('source'), '')}"}
+            if not done and it["id"] not in st["skip"]:
+                pi["dueNote"] = schedule_note(it["id"], st, led, today.isoformat()) or pi["dueNote"]
             page_items.append(pi)
             if done:
                 t = xlys.parse_time(when) if when else None
@@ -192,7 +263,7 @@ def build_view() -> dict:
                 if t and t.date() == today:
                     done_today.append(it["id"])
         elif b == "read":
-            reads.append({"id": it["id"], "kind": "opp" if it["type"] == "read_opp" else "learn", "t": it["title"],
+            reads.append({"id": it["id"], "kind": "opp" if it["type"] == "read_opp" or xlys.invitation(it) else "learn", "t": it["title"],
                           "where": it.get("source_ref") or "", "src": src,
                           "window": it.get("due_note") or (it["due"][5:].replace("-", "/") if it.get("due") else "")})
         elif b == "tray":
@@ -217,17 +288,19 @@ def build_view() -> dict:
     mismatches = [m for m in mms if m["id"] not in st["mm_ack"]]
     today_s = today.isoformat()
     tl = []
-    seen_crid = set()
+    seen_crid, seen_ids = set(), set()
     for d in days:
         if d.get("date") != today_s:
             continue
         for s in d.get("schedule", []):
             if s.get("capture_request_id"):
                 seen_crid.add(s["capture_request_id"])
+            seen_ids.add(s.get("id"))
             tl.append({"time": s.get("time"), "title": s.get("title"), "tentative": s.get("tentative"),
                        "completed": s.get("completed"), "stale": s.get("title") in stale_titles})
     for iid, sc in st["sched"].items():
-        if sc.get("date") == today_s and sc.get("time") and sc.get("request_id") not in seen_crid and iid in items:
+        if (sc.get("date") == today_s and sc.get("time") and iid in items
+                and not (sc.get("request_id") in seen_crid or sc.get("native") and sc.get("item_id") in seen_ids)):
             tl.append({"time": sc["time"], "title": items[iid]["title"], "pending": True})
     tl.sort(key=lambda x: x.get("time") or "99")
     chaoxi_day_ok = any(d.get("date") == today_s for d in days)
@@ -391,7 +464,7 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
             was_auto = st["auto"].pop(iid, None)
             if was_auto:   # 撤回自动了结：以后任何一轮都不再自动了结这一条
                 st["kept"][iid] = {"at": at, "evidence": was_auto.get("evidence")}
-            if it.get("src_done") or (was or {}).get("chaoxi") or link:
+            if it.get("src_done") or it.get("xxt_progress") or (was or {}).get("chaoxi") or link:
                 st["reopened"][iid] = at
             label = "已重新打开，回到列表里"
             if link:
@@ -444,7 +517,28 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
                 dt.date.fromisoformat(date)
             old = st["sched"].get(iid)
             lbl = day_label(date, today) + (f" {time}" if time and date else "")
-            if old and old.get("request_id"):
+            if native_schedule(it, st):
+                # 朝夕里原有的日程：改它自己的日期。没给时刻就沿用原来的时刻和时长；撤销时原样改回去
+                if not date:
+                    raise ActionError("朝夕里的日程只能改到某一天")
+                cxid = it["chaoxi"]["item_id"]
+                link = {"target": {"item_id": cxid}, "date": (old or {}).get("date") or it["chaoxi"].get("date")}
+                fields = {"date": date}
+                if time:
+                    fields["time"] = time
+                r = chaoxi_change("update", link, {"fields": fields}, cfg=cfg)
+                loc = r["loc"]
+                inverse.append({"op": "update", "link": {"target": link["target"], "date": date},
+                                "extra": {"fields": {"date": loc.get("date"), "time": loc.get("time"),
+                                                     "duration_minutes": loc.get("duration") or 0}}})
+                time = time or loc.get("time")
+                dur = dur if fields.get("time") else int(loc.get("duration") or 0)
+                lbl = day_label(date, today) + (f" {time}" if time else "")
+                st["sched"][iid] = {"date": date, "time": time, "duration": dur, "label": lbl, "at": at,
+                                    "native": True, "item_id": cxid}
+                label = f"已改到 {lbl} · 朝夕里那条也改了"
+                log(st, "update", r)
+            elif old and old.get("request_id"):
                 fields = {"date": date, "time": time if date else None, "duration_minutes": dur if (date and time) else 0}
                 link = {"target": {"capture_request_id": old["request_id"]}, "date": old.get("date")}
                 r = chaoxi_change("update", link, {"fields": fields}, cfg=cfg)
@@ -501,7 +595,7 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
             miss = payload.get("miss")
             if miss in ("source", "none"):
                 st["misses"].append({"at": at, "q": title, "result": miss, "ref": hit.get("ref"), "id": iid})
-                label = "已入账，并记一次漏网" if miss == "source" else "已入账（来源里本来没有）"
+                label = "已入账，并记一次漏网" if miss == "source" else "已入账（现有记录里没找到）"
             else:
                 label = "已入账"
             extra_resp["id"] = iid
@@ -593,6 +687,12 @@ def undo() -> dict:
             run_inverse(last["inverse"], cfg)  # 失败抛错，本地状态不动
         u.pop()
         restored = last["state"]
+        # 撤销完成已在朝夕取消勾选；刷新回来前，不能再用之前查到的勾选。
+        for op in last.get("inverse") or []:
+            if op["op"] == "reopen":
+                for iid in restored["sched"]:
+                    if chaoxi_link({"id": iid}, restored) == op["link"]:
+                        restored["reopened"][iid] = xlys.iso()
         if last.get("auto_settle"):   # 撤销的是一轮自动了结：这些条目记进“别再自动了结”
             restored = copy.deepcopy(restored)
             restored.setdefault("kept", {})
@@ -607,25 +707,14 @@ def undo() -> dict:
 
 
 # ---------------------------------------------------------------- 漏网核查（P1：关键词）
-def forgot(q: str) -> dict:
-    led = load_ledger()
-    st = load_state()
+def forgot(q: str, *, led: dict | None = None, st: dict | None = None, record: bool = True) -> dict:
+    led = load_ledger() if led is None else led
+    st = load_state() if st is None else st
     items = all_items(led, st)
-    view = build_view()["D"]
-    where = {}
-    for i in view["items"]:
-        where[i["id"]] = "ledger"
-    for i in view["reads"]:
-        where[i["id"]] = "ledger"
-    for i in view["tray"]:
-        where[i["id"]] = "tray"
-    for g, rows in view["folded"].items():
-        for r in rows:
-            where[r["id"]] = "fold:" + g
     pool = []
     for iid, it in items.items():
-        w = where.get(iid, "ledger")
-        pool.append({"where": w.split(":")[0], "grp": w.split(":")[1] if ":" in w else None, "id": iid,
+        w, _, group = item_bucket(it, st)[0].partition(":")
+        pool.append({"where": "ledger" if w == "read" else w, "grp": group or None, "id": iid,
                      "text": it["title"] + " " + (it.get("quote") or ""), "show": it["title"],
                      "ref": it.get("rec") or it.get("source_ref"), "src": SRC_SHORT.get(it.get("source"), "")})
     counts = {"minutes": 0, "chaoxi": 0, "files": 0, "wechat": 0}
@@ -648,7 +737,7 @@ def forgot(q: str) -> dict:
                 if xlys.norm(t["content"].split("：")[0]) not in known:
                     known.add(xlys.norm(t["content"].split("：")[0]))
                     pool.append({"where": "source", "text": t["content"], "show": t["content"].split("：")[0],
-                                 "ref": f"录音「{m.get('title')}」", "src": "录音"})
+                                 "ref": f"录音「{m.get('title')}」· AI 摘要，归属待核", "src": "录音"})
     for f in sorted(rawdir.glob("files/2*.json")):
         d = xlys.read_json(f) or {}
         for x in d.get("files", []):
@@ -670,7 +759,41 @@ def forgot(q: str) -> dict:
     qg = list(xlys.bigrams(q))
     kn = [g for g in qg if g in df]
     best, bs = None, 0.0
-    if kn:
+    # 两字匹配会丢掉数字和英文，完整标题优先，避免把另一篇、另一期的状态报给本人。
+    query = xlys.norm(q)
+    exact = next((p for p in pool if query and xlys.norm(p["show"]) == query), None)
+    # 指定待决编号时只匹配正式来源，不允许相似标题或另一编号顶替。
+    digit = r"[一二两三四五六七八九]"
+    number = re.fullmatch(fr"(?:待我决定|待决|清单上?)?第([0-9]{{1,6}}|{digit}?十{digit}?|{digit})[项条]"
+                          r"(?:(?:还|已|已经|需要|要|用|等|我|本人|是否|怎么){0,7}(?:拍板|决定|确认|处理|定|拿主意)(?:了|吗|的|不|没){0,2})?", query)
+    if number:
+        val = number[1].replace("两", "二")
+        digits = "零一二三四五六七八九"
+        tens, ten, units = val.partition("十")
+        n = (10 * digits.index(tens or "一") + digits.index(units or "零") if ten
+             else int(val) if val.isdigit() else digits.index(val))
+        ref = f"待我决定·第{n}项"
+        candidates = [p for p in pool if p.get("id") and items[p["id"]].get("source") == "assistant"
+                      and items[p["id"]].get("source_ref") == ref]
+        exact = candidates[0] if len(candidates) == 1 else None
+        kn = []
+    elif query and not exact:
+        # 同一张事项卡会留下多代“下一步”。只问卡名时优先唯一仍在做的项。
+        active = []
+        for candidate in pool:
+            it = items.get(candidate.get("id"))
+            if (not it or it.get("source") != "assistant"
+                    or not str(it.get("source_ref", "")).startswith("事项卡·")
+                    or xlys.norm(candidate["show"].partition("：")[0]) != query):
+                continue
+            if (not is_done(it, st, led)[0] and it["id"] not in st["skip"]
+                    and it["id"] not in st["dropped"] and candidate["where"] == "ledger"):
+                active.append(candidate)
+        if len(active) == 1:
+            exact = active[0]
+    if exact:
+        bs, best = 1.0, {**{k: v for k, v in exact.items() if k != "g"}, "hits": len(qg)}
+    elif kn:
         n = len(pool)
         idf = lambda g: math.log((n + 1) / (df.get(g, 0) + 0.5))  # noqa: E731
         tot = sum(idf(g) for g in kn)
@@ -683,21 +806,26 @@ def forgot(q: str) -> dict:
                 bs, best = sc, {**{k: v for k, v in p.items() if k != "g"}, "hits": len(m)}
     if not best or bs < 0.42:
         best = None
-    srcs = view["sources"]
+    srcs = xlys.source_status(xlys.read_jsonl(xlys.path("scanlog.jsonl")), xlys.load_config(), xlys.now(), led)
     steps = []
     for s in srcs:
-        if s["id"] in counts and s["state"] in ("ok", "warn"):
-            steps.append({"name": s["name"], "note": f"{counts[s['id']]} 条（14 天内快照）", "ok": True})
+        if s["state"] in ("ok", "warn"):
+            detail = f"{counts[s['id']]} 条（本地快照）" if s["id"] in counts else "已查总账"
+            if s["state"] == "warn":
+                detail += "。" + (s["note"] if s["id"] in ("wechat", "minutes") else "来源未核实完整")
+            steps.append({"name": s["name"], "note": detail, "ok": s["state"] == "ok"})
         else:
             steps.append({"name": s["name"], "note": "读取失败，跳过" if s["state"] == "fail" else "未接入，跳过", "ok": False})
-    unchecked = [s["name"] for s in srcs if s["state"] in ("fail", "off")]
+    unchecked = [s["name"] for s in steps if not s["ok"]]
     if best:
-        best["sure"] = best["hits"] >= 2
+        best["sure"] = bool(exact) or best["hits"] >= 2
         best["score"] = round(bs, 2)
     result = "none" if not best else {"ledger": "ledger", "tray": "tray", "fold": "source", "source": "source"}[best["where"]]
-    st = load_state()
-    st["misses"].append({"at": xlys.iso(), "q": q, "result": "checked:" + result, "ref": (best or {}).get("ref")})
-    save_state(st)
+    if record:
+        with LOCK:
+            st = load_state()
+            st["misses"].append({"at": xlys.iso(), "q": q, "result": "checked:" + result, "ref": (best or {}).get("ref")})
+            save_state(st)
     return {"q": q, "hit": best, "result": result, "steps": steps, "unchecked": unchecked}
 
 
@@ -724,7 +852,7 @@ def _run_refresh(only: str | None, settle_after: bool = False):
         except Exception as e:  # noqa: BLE001
             out.append(str(e))
             ok = False
-    if settle_after:   # 他点了“刷新”之后：把有证据的事自动了结（幂等；不写朝夕、不动总账）。自动刷新不做
+    if settle_after:   # 他点了“刷新”之后：把有证据的事自动了结（幂等；朝夕里对应的一次性日程一并勾上，不动总账）。自动刷新不做
         try:
             import settle  # noqa: PLC0415
             out.append(settle.summary(settle.apply()))

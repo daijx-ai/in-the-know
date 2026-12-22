@@ -456,32 +456,38 @@ function freeSlots(){
 const houseCount = () => D.mismatches.filter(m=>!S.mmDone[m.id]).length + D.tray.length;
 
 /* ---------- render ---------- */
+function sourceLabel(s){
+  if(s.scan_failed) return '读取失败';
+  if(s.stale) return '偏旧';
+  return ({ok:'正常',warn:'待核实',fail:'未核实',off:'未接入'})[s.state];
+}
 function render(){
   if(!D) return;
   const total = allItems().filter(i=>!S.done[i.id] && !S.skip[i.id]).length; // 放下的也计入，完成的不计
-  const bad = D.sources.filter(x => x.state==='fail' || x.state==='off');
-  const warn = D.sources.filter(x => x.state==='warn');
-  const okS = D.sources.filter(x=>x.state==='ok'||x.state==='warn');
-  const last = okS.map(x=>x.scanned).sort().pop() || '从未';
-  $('#status').innerHTML = `剩 <span class="num2">${total}</span> 件 · 查到 ${esc(last.slice(6) || last)}${bad.length?` · <span class="gap">${bad.map(x=>esc(x.name.replace(/（.*）/,''))).join('、')}没查</span>`:''}${warn.length?` · <span class="gap">${warn.map(x=>esc(x.name.replace(/（.*）/,''))+(x.stale?'偏旧':'读不全')).join('、')}</span>`:''}`;
+  const okS = D.sources.filter(s => s.state === 'ok');
+  const gaps = D.sources.filter(s => s.state !== 'ok');
+  const nameOf = s => esc(s.name.replace(/（.*）/,''));
+  $('#status').innerHTML = `剩 <span class="num2">${total}</span> 件 · ${okS.length} 个来源正常${gaps.length ? ' · <span class="gap">' + gaps.map(s => nameOf(s) + sourceLabel(s)).join('、') + '</span>' : ''}`;
   const house = houseCount();
   $('#houseBadge').innerHTML = house ? `要你处理<b>${house}</b>` : '';
   $('#houseBadge').hidden = !house;
-  $('#receipt').innerHTML = `<div><b>就这些，没有别的了</b>——在我查过的范围内：${okS.map(x=>esc(x.name.replace(/（.*）/,''))+' '+esc(x.scanned.slice(6))).join(' · ') || '（还没有任何来源扫描成功）'}。${bad.length?`<br><span class="gap">${bad.map(x=>esc(x.name.replace(/（.*）/,''))).join('、')}还没查${bad.some(x=>x.state==='fail')?'（或这次读取失败）':''}，那里可能还有。</span>`:''}${warn.length?`<br><span class="gap">${warn.map(x=>esc(x.name.replace(/（.*）/,''))+'：'+esc(x.note)).join('<br>')}</span>`:''}</div><button class="forgot" id="forgot2">我想起一件不在这里的 →</button>`;
+  const details = okS.map(s => s.id === 'wechat' ? esc(s.note) : nameOf(s) + ' 扫描于 ' + esc(s.scanned));
+  const warnings = gaps.filter(s => s.state !== 'off').map(s => nameOf(s) + '：' + esc(s.note));
+  $('#receipt').innerHTML = `<div><b>来源记录</b> ${details.join(' · ') || '暂时没有可确认的完整记录。'}${warnings.length ? '<br><span class="gap">' + warnings.join('<br>') + '</span>' : ''}</div><button class="forgot" id="forgot2">我想起一件不在这里的 →</button>`;
   $('#forgot2').onclick = ()=>openCap('forgot');
   renderRefresh(); renderCover(); renderMM(); renderTray(); renderLists(); renderAside(); renderFoot(); clock();
 }
 $('#status').addEventListener('click', ()=>{ const c=$('#cover'); c.hidden=!c.hidden; $('#status').setAttribute('aria-expanded', !c.hidden); if(c.hidden){ openSrc=null; renderCover(); } });
 
 function renderFoot(){
-  $('#foot').innerHTML = `<span>本机服务 · 数据只在这台电脑（~/Library/Application Support/心里有数）</span><span>只有你点按钮时才会写朝夕；不写飞书、不发微信</span>${D.chaoxi_qa?'<span class="gap" style="color:var(--due)">朝夕写入现在指向 QA 隔离目录</span>':''}`;
+  $('#foot').innerHTML = `<span>本机服务 · 数据在这台电脑（~/Library/Application Support/心里有数）；开了手机页时只往你的 Cloudflare 传加密后的一份</span><span>只有你点按钮时才会写朝夕；不写飞书、不发微信</span>${D.chaoxi_qa?'<span class="gap" style="color:var(--due)">朝夕写入现在指向 QA 隔离目录</span>':''}`;
 }
 function renderRefresh(){
   const r = D.refresh || {}, b = $('#refresh');
   b.dataset.busy = r.running ? '1' : '0';
   const fin = r.finished ? r.finished.slice(11,16) : null;
   b.textContent = r.running ? '刷新中…' : (fin ? `刷新 · ${fin}` : '刷新');
-  b.title = r.running ? '正在重扫朝夕、录音、学校资料' : '重扫朝夕、录音、学校资料；微信交给每日自动化';
+  b.title = r.running ? '正在刷新已启用的来源' : '刷新本机来源，并尝试启动已启用的每日扫描';
 }
 let pollT = null;
 function pollRefresh(){
@@ -495,23 +501,22 @@ function pollRefresh(){
 $('#refresh').onclick = async () => {
   try { const r = await api('/api/refresh', {wechat:true}); D.refresh = r; renderRefresh();
     const w = r.wechat || {};
-    toast(w.state==='started' ? `朝夕、录音、学校资料几秒内更新；微信刷新已开始，约 ${w.minutes} 分钟` : w.state==='fail' ? `朝夕、录音、学校资料几秒内更新；微信刷新没能启动：${w.note}` : `朝夕、录音、学校资料几秒内更新；${w.note||''}`);
+    toast(w.state==='started' ? `本机来源刷新中，已启动每日扫描，约 ${w.minutes} 分钟` : w.state==='fail' ? `本机来源刷新中，每日扫描没能启动：${w.note}` : `本机来源刷新中。${w.note||''}`);
     pollRefresh();
   } catch(e){ if(e.net) offline(true); else toast(e.message, false, true); }
 };
 
 function renderCover(){
-  const lab = {ok:'正常',warn:'偏旧',fail:'读取失败',off:'未接入'};
   $('#cover').innerHTML = D.sources.map(s => `
     <button class="src" data-src="${s.id}" aria-expanded="${openSrc===s.id}">
       <span class="n"><span class="dot st-${s.state}"></span>${esc(s.name)}</span>
-      <span class="t">${s.state==='fail'||s.state==='off' ? lab[s.state] : esc(s.scanned)} · ${s.found} 件</span>
+      <span class="t">${s.state==='ok' && s.id!=='wechat' ? esc(s.scanned) : sourceLabel(s)}${s.state==='ok' ? ' · ' + s.found + ' 件' : ''}</span>
     </button>`).join('');
   const s = D.sources.find(x => x.id===openSrc);
   $('#srcdetail').innerHTML = s ? `<div class="srcdetail"><table>
-    <tr><td>状态</td><td><span class="dot st-${s.state}" style="display:inline-block;margin-right:6px"></span>${lab[s.state]}</td></tr>
-    <tr><td>扫描时间</td><td>${esc(s.scanned)}</td></tr><tr><td>覆盖范围</td><td>${esc(s.range)}</td></tr>
-    <tr><td>读了</td><td>${esc(s.read)}</td></tr><tr><td>提出</td><td>${s.found} 件</td></tr>
+    <tr><td>状态</td><td><span class="dot st-${s.state}" style="display:inline-block;margin-right:6px"></span>${sourceLabel(s)}</td></tr>
+    <tr><td>扫描结束时间</td><td>${esc(s.scanned)}</td></tr><tr><td>覆盖范围</td><td>${esc(s.range)}</td></tr>
+    <tr><td>读了</td><td>${esc(s.read)}</td></tr><tr><td>提出</td><td>${s.state==='fail'||s.state==='off' ? '—' : s.found + ' 件'}</td></tr>
     <tr><td>说明</td><td>${esc(s.note)}</td></tr></table></div>` : '';
 }
 let openSrc = null;
@@ -709,7 +714,7 @@ function renderAside(){
   $('#tlHint').textContent = D.chaoxi_qa ? '读回 · 写入指向 QA' : '从朝夕读回';
   const opp = D.reads.filter(r=>r.kind==='opp'), learn = D.reads.filter(r=>r.kind==='learn');
   $('#readC').textContent = D.reads.length;
-  $('#reads').innerHTML = !D.reads.length ? `<div class="rd" style="border:0"><span></span><div class="w">还没有待读（微信接通、AI 抽取跑过之后会出现）。</div></div>` :
+  $('#reads').innerHTML = !D.reads.length ? `<div class="rd" style="border:0"><span></span><div class="w">当前记录里没有待读。</div></div>` :
     `<div class="rdh"><span>机会 · 人</span><span>当天出现，看窗口期</span></div>` +
     opp.map(r=>`<div class="rd"><span class="bar" style="background:var(--opp)"></span><div>${esc(r.t)}<div class="w">${r.window?'窗口：'+esc(r.window)+' · ':''}${esc(r.where)}</div></div></div>`).join('') +
     `<div class="rdh"><span>学东西</span><span>攒到周日一起看</span></div>` +
@@ -800,7 +805,7 @@ function showHit(q,hit,r){
   if(hit){
     msg = `<b>来源里有，是我漏了。</b>在${esc(hit.ref||hit.src)}里找到：“${esc(hit.show)}”${hit.where==='fold'?`，我之前把它放在“${esc((FOLD[hit.grp]||{}).n||'折叠')}”`:''}。<br><span style="color:var(--muted);font-size:12.5px">记一次“来源有、我漏了”——这是要修的 bug。</span>`;
   } else {
-    msg = `<b>我查过的来源里都没有这件事</b>，不算漏网，是新的一件。${r.unchecked.length?`<br><span style="color:var(--muted);font-size:12.5px">注意：${esc(r.unchecked.join('、'))}没查，它也可能在那里。</span>`:''}`;
+    msg = `<b>现有记录里没找到这件事。</b>${r.unchecked.length?`<br><span style="color:var(--muted);font-size:12.5px">注意：${esc(r.unchecked.join('、'))}未核实完整，它也可能在那里。</span>`:''}`;
   }
   $('#capRes').innerHTML = `<div class="result">${msg}</div>`;
   showTypePick(q, hit, hit ? 'source' : 'none');

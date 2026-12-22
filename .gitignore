@@ -9,6 +9,7 @@
 !/web/
 !/prompts/
 !/tests/
+!/cloud/
 !/macapp/
 /macapp/*
 !/macapp/README.md

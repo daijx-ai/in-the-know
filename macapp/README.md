@@ -33,7 +33,7 @@ XLYS_BASE_URL=http://127.0.0.1:47827 ./build/心里有数.app/Contents/MacOS/Xin
 
 ## 调试入口（和按钮走同一条代码路径）
 
-`--act <id|-> <act>`（改期加 `--when tonight|tomorrow|weekend|nextmon` 或 `--date YYYY-MM-DD`）、`--dispatch <id> [--note 一句]`、`--ask 一句`、`--undo`、`--refresh`、`--open full|settings`、`--show`、`--quit-after 秒`；
+`--act <id|-> <act>`（改期加 `--when tonight|tomorrow|weekend|nextmon` 或 `--date YYYY-MM-DD`）、`--dispatch <id> [--note 一句]`、`--ask 一句`、`--undo`、`--refresh`、`--open full|time|settings`、`--show`、`--quit-after 秒`；
 `--selftest` 跑解码和通知规则的单元级检查。
 
 `dev/fixture-brief.json` 和 `dev/samples/` 全部是编造的数据。

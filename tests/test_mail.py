@@ -160,7 +160,16 @@ class MailTests(Env):
     def test_missing_store_fail(self):
         row, snap = self.run_mail()
         self.assertEqual(row["state"], "fail")
-        self.assertIn("从没配置过邮件应用", row["note"])
+        self.assertIn("没找到邮件应用的索引", row["note"])
+        self.assertIsNone(snap)
+
+    def test_denied_mail_directory_reports_permission(self):
+        self.write_config(sources={"mail": True}, mail={"open_app": True})
+        with mock.patch.object(collect.Path, "home", return_value=self.tmp), \
+             mock.patch.object(collect.Path, "iterdir", side_effect=PermissionError("Operation not permitted")):
+            row, snap = self.run_mail()
+        self.assertEqual(row["state"], "fail")
+        self.assertIn("完全磁盘访问权限", row["note"])
         self.assertIsNone(snap)
 
     def test_off_means_no_row(self):

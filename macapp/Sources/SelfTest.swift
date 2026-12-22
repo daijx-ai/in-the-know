@@ -50,6 +50,8 @@ enum SelfTest {
             """#)!
         }
         let prefs = NoticePrefs()
+        check(ISO.freshness(now, now: now) == "简报生成于 \(ISO.clock(now))", "生成时间不代表微信读取时间")
+        check(!ISO.hasClockTime("2026-12-12T23:59:00"), "日期排序值不发临期提醒")
         var (n, s) = NoticePlanner.plan(brief: make(scan: today), state: NoticeState(), now: now, prefs: prefs)
         check(n.count == 1 && n[0].kind == "morning" && n[0].body == "今天 3 件需要你：下一件", "今天的新扫描 → 一条晨报")
         (n, s) = NoticePlanner.plan(brief: make(scan: today), state: s, now: now, prefs: prefs)
@@ -64,7 +66,7 @@ enum SelfTest {
         let staleB = brief(#"{"ok":true,"scan_at":"2026-12-03T07:31:00+08:00","stale_scan":true,"stale_note":"每天的扫描已经 2 天没跑成","groups":[]}"#)!
         check(staleB.staleNote == "每天的扫描已经 2 天没跑成", "stale_note 解码")
         (n, s) = NoticePlanner.plan(brief: staleB, state: NoticeState(), now: at9, prefs: prefs)
-        check(n.count == 1 && n[0].kind == "stale" && n[0].body == "每天的扫描已经 2 天没跑成", "扫描断了 → 9 点后一条提醒，正文是整句说明")
+        check(n.count == 1 && n[0].kind == "stale" && n[0].title == "心里有数：简报可能不完整" && n[0].body == "每天的扫描已经 2 天没跑成", "扫描断了 → 9 点后一条提醒，正文是整句说明")
         (n, _) = NoticePlanner.plan(brief: staleB, state: s, now: at9.addingTimeInterval(3600), prefs: prefs)
         check(n.isEmpty, "同一天不重复提醒扫描断了")
         (n, _) = NoticePlanner.plan(brief: staleB, state: NoticeState(), now: at8, prefs: prefs)

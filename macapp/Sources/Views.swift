@@ -19,6 +19,7 @@ extension Color {
 
 struct PopoverActions {
     var openFull: () -> Void = {}
+    var openTime: () -> Void = {}
     var openSettings: () -> Void = {}
     var quit: () -> Void = {}
 }
@@ -638,6 +639,7 @@ struct Footer: View {
                 Task { await store.refresh() }
             }
             IconButton(name: "macwindow", help: "打开完整视图", action: actions.openFull).disabled(store.readOnly)
+            IconButton(name: "clock", help: "时间去哪了", action: actions.openTime).disabled(store.readOnly)
             IconButton(name: "gearshape", help: "设置", action: actions.openSettings)
             IconButton(name: "power", help: "退出心里有数", action: actions.quit)
         }

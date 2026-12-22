@@ -55,7 +55,14 @@ class ServeTests(Env):
         self.assertTrue(any(m["kind"] == "routine" for m in D["mismatches"]))
         self.assertTrue(any(s["stale"] for s in D["today_chaoxi"]))
         st = {s["id"]: s["state"] for s in D["sources"]}
-        self.assertEqual(st["chaoxi"], "ok"); self.assertEqual(st["wechat"], "ok"); self.assertEqual(st["minutes"], "fail")
+        self.assertEqual(st["chaoxi"], "ok"); self.assertEqual(st["wechat"], "warn"); self.assertEqual(st["minutes"], "fail")
+
+        wx = next(s for s in D["sources"] if s["id"] == "wechat")
+        self.assertIsNone(wx["coverage_at"])
+        self.assertIn("应读范围未配置", wx["note"])
+        duty = self.req("/api/duty")[1]
+        self.assertEqual(duty["stale_note"], self.req("/api/brief")[1]["stale_note"])
+        self.assertIn("应读范围未配置", duty["stale_note"])
 
     def test_actions_persist_and_undo(self):
         D = self.req("/api/data")[1]["D"]
@@ -86,6 +93,26 @@ class ServeTests(Env):
     def test_origin_guard(self):
         code, j = self.req("/api/action", {"id": "x", "action": "done"}, origin="http://evil.example")
         self.assertEqual(code, 403)
+        # 本机别的端口上的页面也不行
+        self.assertEqual(self.req("/api/action", {"id": "x", "action": "done"}, origin="http://127.0.0.1:1")[0], 403)
+
+    def test_host_guard_blocks_dns_rebinding(self):
+        """别的网站把自己的域名指到 127.0.0.1 时，Host 是它的域名：读和写都要挡住（旧代码只比前缀、GET 不查）。"""
+        import http.client
+        def raw(method, host, body=None):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            c.putrequest(method, "/api/data", skip_host=True)
+            c.putheader("Host", host)
+            data = json.dumps(body).encode() if body is not None else b""
+            c.putheader("Content-Length", str(len(data)))
+            c.endheaders(data)
+            r = c.getresponse(); r.read(); c.close()
+            return r.status
+        for host in (f"evil.example:{self.port}", f"localhost.evil.example:{self.port}", f"127.0.0.1.evil.example:{self.port}", "127.0.0.1:1"):
+            self.assertEqual(raw("GET", host), 403, host)
+            self.assertEqual(raw("POST", host, {"q": "x"}), 403, host)
+        self.assertEqual(raw("GET", f"127.0.0.1:{self.port}"), 200)
+        self.assertEqual(raw("GET", f"localhost:{self.port}"), 200)
 
     def test_chaoxi_complete_reopen_and_failure_keeps_state(self):
         D = self.req("/api/data")[1]["D"]
@@ -140,6 +167,32 @@ class ServeTests(Env):
         self.assertTrue(next(x for x in self.cx()["items"] if x["id"] == "R1")["paused"])
         self.req("/api/undo", {})
         self.assertFalse(next(x for x in self.cx()["items"] if x["id"] == "R1")["paused"])
+
+    def test_assistant_question_can_leave_no_log(self):
+        before = app.load_state()
+        title = "要不要申请三好学生"
+        code, result = self.req("/api/ask", {"q": title, "record": False})
+        self.assertEqual(code, 200)
+        self.assertEqual(app.load_state(), before, "只读验收不能产生漏网记录")
+        self.assertEqual(result, self.req("/api/ask", {"q": title})[1])
+        self.assertEqual(len(app.load_state()["misses"]), len(before["misses"]) + 1)
+
+    def test_ask_contract_and_closed_actions(self):
+        title = "要不要申请三好学生"
+        self.assertEqual(self.req("/api/ask", {"q": "  "})[0], 400)
+        code, reply = self.req("/api/ask", {"q": title})
+        self.assertEqual(code, 200)
+        self.assertEqual(set(reply), {"q", "state", "say", "entry", "hit", "sure"})
+        iid = reply["entry"]["id"]
+        self.req("/api/action", {"id": iid, "action": "done"})
+        closed = self.req("/api/ask", {"q": title})[1]
+        self.assertEqual(closed["state"], "held")
+        self.assertIn("已完成", closed["say"])
+        self.assertIsNone(closed["entry"])
+        self.req("/api/undo", {})
+        self.assertEqual(self.req("/api/ask", {"q": title})[1]["entry"]["id"], iid)
+        self.assertEqual(self.req("/api/ask", {"q": "向王同学问开放日"})[1]["state"], "missed")
+        self.assertEqual(self.req("/api/ask", {"q": "火星旅行"})[1]["state"], "none")
 
     def test_forgot(self):
         j = self.req("/api/forgot", {"q": "报名校园创新赛"})[1]

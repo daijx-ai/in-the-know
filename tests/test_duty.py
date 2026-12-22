@@ -1,6 +1,6 @@
 import json, os
 from helpers import Env
-import app, duty, merge
+import app, brief, duty, merge, settle, xlys
 
 # NOW = 2026-11-09 09:00（周一）；下一次交接 = 11/10 07:30
 ITEMS = [
@@ -25,7 +25,8 @@ ITEMS = [
 class DutyTests(Env):
     def setUp(self):
         super().setUp()
-        self.cand_file("20261109-085000.json", ITEMS,
+        self.write_config(wechat={"tiers": {"自己读": ["合成群"]}})
+        self.cand_file("20261109-085000.json", ITEMS, wechat_cursor={"合成群": self.NOW},
                        scans=[{"source": "wechat", "state": "ok", "range": "合成", "read": "12 条", "found": 12, "note": "合成"}])
         merge.main([])
         self.ids = {v["title"]: k for k, v in self.ledger()["items"].items()}
@@ -36,10 +37,11 @@ class DutyTests(Env):
     def test_line_only_counts_what_needs_him_before_handover(self):
         d = duty.build_duty()
         self.assertEqual(d["horizon"], "2026-11-10T07:30:00+08:00")
-        self.assertEqual([e["title"] for e in d["need"]], ["讲座报名", "交手写作业"])   # 12:00 的窗口排在 17:00 前
-        self.assertIn("只有这 2 件需要你", d["line"])
-        self.assertTrue(d["need"][0]["window"])
-        self.assertEqual(d["need"][1]["when"], "今天 17:00")
+        self.assertEqual([e["title"] for e in d["need"]], ["交手写作业"])
+        self.assertIn("已收录的事项里", d["line"])
+        self.assertIn("有 1 件需要你", d["line"])
+        self.assertEqual(d["shelf"][0]["title"], "讲座报名")
+        self.assertEqual(d["need"][0]["when"], "今天 17:00")
 
     def test_deadline_he_might_not_own_still_shows_and_past_ones_do_not(self):
         d = duty.build_duty()
@@ -59,7 +61,7 @@ class DutyTests(Env):
         self.assertEqual(rooms["实习"]["status"], "没有定了日期的事")
         self.assertEqual([e["title"] for e in rooms["实习"]["loose"]], ["给小周开发票"])
         self.assertEqual(len(d["shelf"]), duty.SHELF_MAX)
-        self.assertEqual(d["shelf_more"], 2)
+        self.assertEqual(d["shelf_more"], 3)
 
     def test_bundle_merges_same_thing_and_carries_advance(self):
         self.notes(bundles=[{"id": "B-shiyan", "title": "实验报告 1–4 补交", "dom": "学校", "due": "2026-11-11", "time": "24:00",
@@ -120,15 +122,18 @@ class DutyTests(Env):
         os.environ["XLYS_NOW"] = "2026-11-10T06:00:00+08:00"      # 微信是 11/9 09:00 扫的，过了 21 小时
         d = duty.build_duty()
         self.assertEqual([(x["id"], x["hours"]) for x in d["stale"]], [("wechat", 21)])
-        self.assertIn("21 小时前读的", duty.render_text(d))
+        self.assertIn("最早的已确认读取进度是 11/9 09:00", duty.render_text(d))
         os.environ["XLYS_NOW"] = "2026-11-09T12:00:00+08:00"
         self.assertEqual(duty.build_duty()["stale"], [])
-        # 真实情况里微信那行常年是 warn（读不全），照样要报
+        # 读不全时仍报各群进度，不将部分扫描当作全量读到的时间。
         self.cand_file("20261109-100000.json", [], scans=[{"source": "wechat", "state": "warn", "range": "合成", "read": "1 条", "found": 0,
                                                            "note": "图片读不到", "finished": "2026-11-09T10:00:00+08:00"}])
         merge.main([])
         os.environ["XLYS_NOW"] = "2026-11-10T07:00:00+08:00"
-        self.assertEqual([x["id"] for x in duty.build_duty()["stale"]], ["wechat"])
+        d = duty.build_duty()
+        self.assertIn("11/9 09:00", d["stale_note"])
+        self.assertIn("不完整", d["stale_note"])
+        self.assertNotIn("21 小时前读的", duty.render_text(d))
 
     def test_fresh_never_brings_back_what_he_closed_or_what_has_passed(self):
         self.notes(fresh=[{"title": "交手写作业，今天 17:00 前", "dom": "学校", "due": "2026-11-09", "time": "17:00"},
@@ -153,9 +158,171 @@ class DutyTests(Env):
         self.assertEqual(r["state"], "held")
         self.assertIn("还没定日期", r["say"])
         r = duty.ask("实验报告补交")
-        self.assertIn("才需要你，现在不用想", r["say"])
+        self.assertIn("后天 24:00", r["say"])
+        self.assertIn("认领", r["say"])
+        self.assertNotIn("才需要你", r["say"])
         r = duty.ask("完全不存在的火星旅行")
         self.assertEqual(r["state"], "none")
+
+    def assert_recorded(self, q, message):
+        r = duty.ask(q)
+        self.assertEqual(r["state"], "held", r)
+        self.assertIn(message, r["say"])
+        self.assertNotIn("拿回来", r["say"])
+        self.assertIsNone(r["entry"])
+
+    def test_decision_number_has_its_own_identity(self):
+        led = self.ledger()
+        for title, n in (("交手写作业", 210), ("给小周开发票", 21)):
+            it = led["items"][self.ids[title]]
+            it.update(source="assistant", source_ref=f"待我决定·第{n}项", src_done=n==21)
+        xlys.write_json(self.data / "ledger.json", led)
+        for q in ["第 21 项", "待我决定·第21项", "第２１项还要我拍板吗", "清单上第二十一条还用我拿主意不"]:
+            self.assert_recorded(q, "来源已了结")
+        self.assertNotIn("已了结", duty.ask("第210项")["say"])
+        self.assertIsNone(duty.ask("第219项还需要我确认吗")["hit"])
+
+    def test_ask_card_title_prioritizes_current_same_card(self):
+        led = self.ledger()
+        for n, title in enumerate(("交手写作业", "给小周开发票")):
+            it = led["items"][self.ids[title]]
+            it.update(source="assistant", source_ref=f"事项卡·成长/山地调查·{n}",
+                      title=f"山地调查：{title}", src_done=n == 0)
+        xlys.write_json(self.data / "ledger.json", led)
+        self.assertIn("给小周开发票", duty.ask("山地调查")["say"])
+        self.assert_recorded("山地调查：交手写作业", "来源已了结")
+
+    def test_ask_source_closed_reopened_then_confirmed_again(self):
+        led = self.ledger()
+        iid = self.ids["给小周开发票"]
+        it = led["items"][iid]
+        it.update(source="assistant", src_done=True)
+        xlys.write_json(self.data / "ledger.json", led)
+        self.assert_recorded("给小周开发票做完了吗", "来源已了结")
+        app.apply_action(iid, "reopen", None)
+        self.assertIn("还没定日期", duty.ask(it["title"])["say"])
+        it["last_seen"] = "2026-11-09T10:00:00+08:00"
+        xlys.write_json(self.data / "ledger.json", led)
+        self.assert_recorded(it["title"], "来源已了结")
+
+    def test_ask_manual_and_auto_before_and_after_midnight(self):
+        title, other = "交手写作业", "给小周开发票"
+        iid, oid = self.ids[title], self.ids[other]
+        self.notes(advance={iid: {"you": "去交作业"}, oid: {
+            "settle": {"kind": "moot", "evidence": "对方取消了"}, "you": "点完成就行。"}})
+        app.apply_action(iid, "done", None)
+        settle.apply()
+        for day in ("09", "10"):
+            os.environ["XLYS_NOW"] = f"2026-11-{day}T10:00:00+08:00"
+            self.assert_recorded(title, "已完成")
+            self.assert_recorded(other, "自动了结")
+            self.assertNotIn("已完成", duty.ask(other)["say"])
+        app.undo()
+        self.assertIn("没定日期", duty.ask(other)["say"])
+        self.assertNotIn("点完成", duty.ask(other)["say"])
+        app.undo()
+        self.assertTrue(duty.ask(title)["entry"]["overdue"])
+
+    def test_ask_skipped_dropped_and_actual_fold(self):
+        title = "给小周开发票"
+        iid = self.ids[title]
+        app.apply_action(iid, "skip", {"why": "别人做了"})
+        self.assert_recorded(title, "别人做了")
+        app.apply_action(iid, "unskip", None)
+        app.apply_action(iid, "drop", {"cond": "周五"})
+        self.assert_recorded(title, "周五再出现")
+        app.apply_action(iid, "undrop", None)
+        self.assertIsNotNone(duty.ask(title)["entry"])
+        app.apply_action(iid, "reject", None)
+        self.assertTrue(duty.ask(title)["entry"]["claim"], "被点名要保留确认入口")
+        folded = "实验报告4填学号"
+        led = self.ledger()
+        led["items"][self.ids[folded]].update(whose="unsure", source="minutes")
+        xlys.write_json(self.data / "ledger.json", led)
+        r = duty.ask(folded)
+        self.assertEqual(r["state"], "missed")
+        self.assertIn("折叠", r["say"])
+        self.assertIn("归属", r["say"])
+        app.apply_action(r["hit"]["id"], "reject", None)
+        self.assert_recorded(folded, "不是你的")
+        app.apply_action(r["hit"]["id"], "rescue", None)
+        self.assertIn("没定日期", duty.ask(folded)["say"])
+
+    def test_ask_hidden_reads_past_and_bundle_members(self):
+        title = duty.build_duty()["shelf_rest"][0]["title"]
+        r = duty.ask(title)
+        self.assertIn("待读", r["say"])
+        self.assertEqual(r["entry"]["title"], title)
+        self.assert_recorded("过期直播", "已过")
+        self.assert_recorded("昨天的考试", "已过")
+        i, j = self.ids["交手写作业"], self.ids["实验报告4填学号"]
+        self.notes(bundles=[{"id": "B1", "ids": [i, j], "title": "交材料"}])
+        app.apply_action(i, "done", None)
+        self.assert_recorded("交手写作业", "已完成")
+        self.assertEqual(duty.ask("实验报告4填学号")["entry"]["id"], "B1")
+
+    def test_ask_claim_is_not_a_commitment(self):
+        title = "实验报告补交"
+        iid = self.ids[title]
+        self.notes(advance={iid: {"actor": "you", "you": "提交报告"}})
+        app.apply_action(iid, "setdue", {"date": "2026-11-09"})
+        r = duty.ask(title)
+        self.assertIn("认领", r["say"])
+        self.assertNotIn("提交报告", r["say"])
+        b = brief.build(write_latest=False)
+        g, row = next((g["key"], e) for g in b["groups"] for e in g["items"] if e["id"] == iid)
+        self.assertEqual(g, "say")
+        self.assertIn("确认", row["you"])
+        app.apply_action(iid, "accept", None)
+        self.assertIn("提交报告", duty.ask(title)["say"])
+
+    def test_ask_reports_incomplete_sources_and_undated_claims(self):
+        self.write_config(sources={"assistant": True})
+        xlys.append_jsonl(self.data / "scanlog.jsonl", xlys.scanlog_row("assistant", self.NOW, "warn", note="部分读不到"))
+        r = app.forgot("完全不存在的火星旅行")
+        self.assertIn(xlys.SOURCE_NAMES["assistant"], r["unchecked"])
+        self.assertIn(xlys.SOURCE_NAMES["assistant"], duty.ask(r["q"])["say"])
+        title = "给小周开发票"
+        led = self.ledger()
+        led["items"][self.ids[title]]["whose"] = "unsure"
+        xlys.write_json(self.data / "ledger.json", led)
+        r = duty.ask(title)
+        self.assertIn("没定日期", r["say"])
+        self.assertIn("认领", r["say"])
+        self.assertIn("实习：1 件待认领", duty.render_text())
+        self.assertNotIn("其他都不用想", duty.build_duty()["line"])
+
+    def test_ask_current_schedule_only_and_pending_completion(self):
+        title = "给小周开发票"
+        iid = self.ids[title]
+        led, st = self.ledger(), app.load_state()
+        st["sched"][iid] = {"date": "2026-11-08", "label": "昨天", "request_id": "test"}
+        app.save_state(st)
+        link = {"item_id": "S", "date": "2026-11-08", "occurrence_id": "S:2026-11-08",
+                "completed": True, "repeat_rule": "none", "observed_at": self.NOW}
+        led["links"]["test"] = link
+        xlys.write_json(self.data / "ledger.json", led)
+        self.assert_recorded(title, "朝夕里已勾选完成")
+        st["reopened"][iid] = self.NOW
+        app.save_state(st)
+        self.assertIn("未核实", duty.ask(title)["say"])
+        link.update(completed=False, observed_at="2026-11-09T09:05:00+08:00")
+        xlys.write_json(self.data / "ledger.json", led)
+        self.assertIn("已过点", duty.ask(title)["say"])
+
+    def test_ask_unconfirmed_recording_and_source_only(self):
+        title = "给小周开发票"
+        recording = {"kind": "summary", "speaker": "unknown", "confirmed": False, "ref": "合成讨论 09:00"}
+        self.notes(advance={self.ids[title]: {"recording": recording, "you": "兑现你答应的事"}})
+        r = duty.ask(title)
+        self.assertNotIn("兑现", r["say"])
+        self.assertIn("未确认", r["say"])
+        xlys.write_json(xlys.path("raw", "minutes", "20261109.json"), {"minutes": [
+            {"title": "合成讨论", "todos": [{"content": "采买年会道具"}]}]})
+        r = duty.ask("采买年会道具")
+        self.assertEqual(r["state"], "missed")
+        self.assertIn("归属待核", r["say"])
+        self.assertNotIn("我漏了", r["say"])
 
     def test_artifact_only_reads_inside_advance_dir(self):
         adv = self.data / "advance"; adv.mkdir()
@@ -167,6 +334,13 @@ class DutyTests(Env):
         for k in ("B", "C", "nope"):
             with self.assertRaises(app.ActionError):
                 duty.artifact(k)
+
+    def test_day_only_is_open_until_the_day_changes(self):
+        self.notes(fresh=[{"title": "合成报名", "due": "2026-11-09"}])
+        os.environ["XLYS_NOW"] = "2026-11-09T23:59:45+08:00"
+        self.assertEqual(duty.build_duty()["fresh"][0]["when"], "今天")
+        os.environ["XLYS_NOW"] = "2026-11-10T00:00:00+08:00"
+        self.assertFalse(duty.build_duty()["fresh"])
 
     def test_clock_parsing(self):
         self.assertEqual(duty.clock_from("11/11 12:00 填共享文档，18:00 前交材料"), "12:00")

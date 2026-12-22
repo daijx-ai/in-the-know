@@ -15,8 +15,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
+import notes_check  # noqa: E402
 import xlys  # noqa: E402
 
+STALE_DAYS = 3
 BRIEF_AT = dt.time(7, 30)          # 每天交接的时刻：安心线默认画到下一次交接
 NOTES_FRESH_HOURS = 36             # AI 值班记录超过这个时长，“已推进”不再展示（合并关系保留）
 SHELF_MAX = 3
@@ -30,7 +32,12 @@ _DIAN = re.compile(r"(上午|中午|下午|晚上|晚)?\s*(\d{1,2})\s*点(半)?"
 def load_notes() -> dict:
     n = xlys.read_json(xlys.path("duty-notes.json")) or {}
     n.setdefault("bundles", [])
-    n.setdefault("advance", {})
+    n["advance"] = {iid: notes_check.recording_view(a) for iid, a in (n.get("advance") or {}).items()}
+    for a in n["advance"].values():
+        recording = a.get("recording")
+        if recording is not None and not (isinstance(recording, dict) and notes_check.recording_confirmed(recording)):
+            # 摘要即使没有 settle，也不能把“你只需”中的建议当成承诺。
+            a.update(actor="say", you="录音里的说法还未确认，请核对是否采纳。")
     n.setdefault("fresh", [])
     return n
 
@@ -69,6 +76,11 @@ def moment(date: str | None, clock: str | None) -> dt.datetime | None:
     return dt.datetime.combine(d, dt.time(h, m), xlys.TZ)
 
 
+def passed(at: dt.datetime | None, clock: str | None, now: dt.datetime) -> bool:
+    """只有日期时，23:59 只用于排序，到次日才算已过期。"""
+    return bool(at and (at < now if clock and clock != "24:00" else at.date() < now.date()))
+
+
 def when_label(t: dt.datetime | None, clock: str | None, now: dt.datetime) -> str:
     if not t:
         return "没定日期"
@@ -85,10 +97,51 @@ def next_handover(now: dt.datetime) -> dt.datetime:
 
 
 # ---------------------------------------------------------------- 组装
+def _date_of(it: dict, st: dict) -> str | None:
+    return (st["sched"].get(it["id"]) or {}).get("date") or st["dues"].get(it["id"]) or it.get("due")
+
+
+SEPARATE_DAYS = 3   # 同 merge.find_dup：日期相差超过这么多天，不当同一件事
+
+
+def _bundle_keep(bd: dict, a: dict | None, members: list, items: dict, st: dict, led: dict) -> set | None:
+    """一组里还该合在一起显示的成员；None = 整组照旧。
+
+    1. 有了结时只留证据覆盖到的成员（settle.covered）；
+    2. 没有新的了结、但组里已有成员被自动了结过（值班记录过了 36 小时、下一轮扫描重写也一样）时，只留今天刚结的；
+       他手动勾掉其中一条不算，其余照旧合在组里；
+    3. 不管有没有了结，自己的截止（含原文明确写的“延到 X”）比组日期晚 3 天以上的成员都单列，
+       不被组的标题和较早的日期盖住、提前进“过点待确认”。"""
+    import settle  # noqa: PLC0415  settle 依赖本模块，按需引入
+    bids = [i for i in bd.get("ids", []) if i in items]
+    group = [{"id": i, "title": items[i].get("title") or "", "note": items[i].get("due_note") or "",
+              "date": _date_of(items[i], st)} for i in bids]
+    dates = {g["date"] for g in group if g["date"]}
+    ref = bd.get("due") or (next(iter(dates)) if len(dates) == 1 else None)
+    keep = settle.covered(a, members, group, ref)
+    if keep is None and any(i in st["auto"] and app.is_done(items[i], st, led)[0] for i in bids):
+        keep = {m["id"] for m in members if m["done"]}
+    shown = settle._iso(bd.get("due") or min(dates, default=None))
+    if shown:
+        edge = (shown + dt.timedelta(days=SEPARATE_DAYS)).isoformat()
+        later = {m["id"] for m in members if (_own_date(m, items[m["id"]], st) or "") > edge}
+        if later:
+            keep = (keep if keep is not None else {m["id"] for m in members}) - later
+    return keep
+
+
+def _own_date(m: dict, it: dict, st: dict) -> str | None:
+    """成员自己的日期：他改过的为准；否则原文明确写了“延到 X”（只有一个、晚于总账日期）按 X，只影响显示。"""
+    import settle  # noqa: PLC0415
+    if it["id"] in st["dues"] or (st["sched"].get(it["id"]) or {}).get("date"):
+        return m["date"]
+    return settle.text_deadline(f"{it.get('title') or ''}\n{it.get('due_note') or ''}", m["date"]) or m["date"]
+
+
 def _entries(led: dict, st: dict, notes: dict, now: dt.datetime) -> tuple[list, list, dict]:
     """返回 (要管的事, 待读, 计数)。同一件事只出现一次：被合并的成员不再单列。"""
     items = app.all_items(led, st)
-    gen = xlys.parse_time(notes.get("generated"))
+    gen = xlys.recorded_time(notes.get("generated"), now)
     adv_ok = bool(gen and (now - gen) <= dt.timedelta(hours=NOTES_FRESH_HOURS))
     advance = notes.get("advance", {}) if adv_ok else {}
     counts = {"done": 0, "skip": 0, "dropped": 0, "folded": 0, "claims_undated": 0, "expired_reads": 0}
@@ -109,41 +162,52 @@ def _entries(led: dict, st: dict, notes: dict, now: dt.datetime) -> tuple[list, 
         if iid in st["dropped"]:
             counts["dropped"] += 1
             continue
-        if it.get("source") == "manual":
-            b = "read" if it["type"].startswith("read_") else "ledger"
-        else:
-            b = xlys.bucket(it, st)[0]
+        b = app.item_bucket(it, st)[0]
         if b.startswith("fold"):
             counts["folded"] += 1
             continue
         sc = st["sched"].get(iid) or {}
-        date = sc.get("date") or st["dues"].get(iid) or it.get("due")
-        clock = sc.get("time") or (advance.get(iid) or {}).get("time") or clock_from(f"{it.get('due_note') or ''} {it.get('title') or ''}")
+        date = _date_of(it, st)
+        clock = sc.get("time") if sc.get("date") else (advance.get(iid) or {}).get("time") or clock_from(f"{it.get('due_note') or ''} {it.get('title') or ''}")
         e = {"id": iid, "ids": [iid], "title": it["title"], "dom": it.get("dom") or "个人", "type": it["type"],
              "date": date, "clock": clock if date else None, "note": it.get("due_note") or "",
              "change": it.get("change"), "src": app.SRC_SHORT.get(it.get("source"), it.get("source") or ""),
              "ref": it.get("rec") or it.get("source_ref") or "", "quote": it.get("quote") or "",
              "claim": b == "tray", "whose": it.get("whose"), "advance": advance.get(iid), "kind": "read" if b == "read" else "thing",
+             "work_next": it.get("work_next") if it.get("dom") == "实习" and b == "ledger" else None,
              "planned": bool(sc.get("date")), "done": done}
+        if e["work_next"] and not e["advance"]:
+            e["advance"] = {"actor": "ai", "did": it.get("due_note"), "you": e["work_next"], "settle": None}
         live[iid] = e
 
     # 合并：AI 判断“其实是同一件事”的几条，收成一件；日期取 bundle 给的，否则取成员里最早的
     for bd in notes.get("bundles", []):
         members = [live[i] for i in bd.get("ids", []) if i in live]
-        if not members:
+        if not members or any(m["kind"] == "read" for m in members):
             continue
+        keep = _bundle_keep(bd, advance.get(bd["id"]), members, items, st, led)
+        whole = keep is None or all(m["id"] in keep for m in members)
+        if not whole:   # 证据没覆盖到、或组里别的已经结掉时，其余成员各自单列
+            for m in members:
+                if m["id"] not in keep:
+                    m["date"] = _own_date(m, items[m["id"]], st)
+            members = [m for m in members if m["id"] in keep]
+            if not members:
+                continue
         dated = sorted((m for m in members if m["date"]), key=lambda m: (m["date"], m["clock"] or "99"))
         # 他自己改过日期（例如“明天再说”）：成员都改过就以他改的为准，不被 AI 写的 due 盖回去
         mine = [st["dues"][m["id"]] for m in members if m["id"] in st["dues"]]
         date = (min(mine) if len(mine) == len(members) else None) or bd.get("due") or (dated[0]["date"] if dated else None)
         clock = bd.get("time") or (dated[0]["clock"] if dated else None)
-        e = {"id": bd["id"], "ids": [m["id"] for m in members], "title": bd.get("title") or members[0]["title"],
+        e = {"id": bd["id"], "ids": [m["id"] for m in members],
+             "title": (bd.get("title") if whole else None) or " + ".join(m["title"] for m in members),
              "dom": bd.get("dom") or members[0]["dom"], "type": "due" if date else members[0]["type"],
              "date": date, "clock": clock if date else None, "note": bd.get("basis") or "",
              "change": next((m["change"] for m in members if m["change"]), None), "src": " + ".join(sorted({m["src"] for m in members})),
              "ref": bd.get("basis") or members[0]["ref"], "quote": "", "claim": all(m["claim"] for m in members),
              "whose": None, "advance": advance.get(bd["id"]), "kind": "thing", "planned": any(m["planned"] for m in members),
              "done": all(m["done"] for m in members),
+             "work_next": next((m["work_next"] for m in members if m.get("work_next")), None),
              "parts": [m["title"] for m in members]}
         for m in members:
             live.pop(m["id"], None)
@@ -151,19 +215,25 @@ def _entries(led: dict, st: dict, notes: dict, now: dt.datetime) -> tuple[list, 
 
     things = []
     for e in live.values():
+        for iid in e["ids"]:
+            note = app.schedule_note(iid, st, led, now.date().isoformat())
+            if note and not e["done"]:
+                e["schedule_note"] = note
+                e["note"] = note
+                break
         e["at"] = moment(e["date"], e["clock"])
         e["when"] = when_label(e["at"], e["clock"], now)
         if e["kind"] == "read":
-            if e["at"] and e["at"] < now and not e["done"]:
+            if passed(e["at"], e["clock"], now) and not e["done"]:
                 counts["expired_reads"] += 1   # 待读过了窗口就撤下，不积压
                 continue
             reads.append(e)
             continue
         if e["claim"]:
-            if e["whose"] == "past" and (not e["at"] or e["at"] < now):
+            if e["whose"] == "past" and (not e["at"] or passed(e["at"], e["clock"], now)):
                 counts["folded"] += 1
                 continue
-            if not e["at"]:
+            if not e["at"] and not e["done"]:
                 counts["claims_undated"] += 1
         things.append(e)
     return things, reads, counts
@@ -175,42 +245,108 @@ def _pub(e: dict) -> dict:
     return out
 
 
-def build_duty() -> dict:
+def stale_scan_note(gen: dt.datetime | None, now: dt.datetime, sources: list, automated: bool) -> str | None:
+    """分别核对简报、微信和录音；只在有缺口时合并提示。"""
+    wechat = next((s for s in sources if s["id"] == "wechat" and s["state"] in ("warn", "fail")), None)
+    minutes = next((s.get("warning") for s in sources if s["id"] == "minutes"), None)
+    if not wechat and not minutes and (not automated or (gen and gen.date() == now.date())):
+        return None
+    if gen:
+        g = gen.astimezone(xlys.TZ)
+        days = (now.date() - g.date()).days
+        last = ("今天" if days == 0 else "昨天" if days == 1 else f"{g.month}/{g.day}") + g.strftime(" %H:%M")
+        head = f"简报上次生成于{last}。"
+    else:
+        head = "还没有简报生成记录。"
+    if automated and (not gen or gen.date() != now.date()):
+        head += "今天的简报还没更新。"
+    if minutes:
+        head += minutes
+    if wechat:
+        visible = xlys.recorded_time(wechat.get("visible_at"), now)
+        if visible:
+            head += f"微信仅部分可读，最新可见消息是 {visible.month}/{visible.day} {visible:%H:%M}，仍可能漏掉新安排。"
+        else:
+            head += wechat["note"] + "下面可能漏了新的事。"
+    if not automated or (wechat and not wechat["can_rescan"]) or (minutes and gen and gen.date() == now.date()):
+        return head
+    why, do = "", "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。"
+    mark = xlys.path("scan-running")   # 扫描第 0 步建、最后一步删；留了一小时以上 = 上一轮半路断了
+    pre = xlys.read_json(xlys.path("scan-precheck.json")) or {}   # scripts/scan_needed.py 每次到点检查时写
+    pre_at = xlys.recorded_time(pre.get("at"), now)
+    if mark.exists() and now.timestamp() - mark.stat().st_mtime >= 3600:
+        why = "上一轮扫描开始后没跑完，可能卡住了。"
+    elif pre.get("code") == 2 and pre_at and pre_at.date() == now.date() and (not gen or gen < pre_at):
+        why = f"今天 {pre_at.astimezone(xlys.TZ):%H:%M} 到点检查时连不上模型服务，没有启动。"
+        do = "等网络好了，" + do
+    return head + why + do
+
+
+def last_motion(ids: list, items: dict) -> dt.datetime | None:
+    """这件事最近一次“有新动静”：新进总账、来源里新出现一处说法、截止或变更改了。
+
+    不看 last_seen：本机文件和朝夕每轮都会被重新看到，那不算动静。
+    """
+    ts = []
+    for i in ids:
+        it = items.get(i) or {}
+        ts.append(it.get("first_seen"))
+        ts += [r.get("first_seen") for r in it.get("refs") or []]
+        ts += [h.get("at") for h in it.get("history") or []]
+    ts = [t for t in (xlys.parse_time(x) for x in ts if x) if t]
+    return max(ts) if ts else None
+
+
+def is_stale(e: dict, items: dict, now: dt.datetime) -> bool:
+    at = xlys.parse_time(e.get("at"))
+    if not at or at >= now - dt.timedelta(days=STALE_DAYS):
+        return False
+    m = last_motion(e.get("ids") or [e["id"]], items)
+    return not (m and m >= now - dt.timedelta(days=STALE_DAYS))
+
+
+def build_duty(*, led: dict | None = None, st: dict | None = None) -> dict:
     cfg = xlys.load_config()
-    led, st, notes = app.load_ledger(), app.load_state(), load_notes()
+    led = app.load_ledger() if led is None else led
+    st = app.load_state() if st is None else st
+    notes = load_notes()
     now = xlys.now()
     horizon = next_handover(now)
     things, reads, counts = _entries(led, st, notes, now)
 
-    need, later, loose, claims = [], [], [], []
+    need, later, loose, claims, backlog = [], [], [], [], []
+    items = app.all_items(led, st)
     for e in things:
         if e["at"] is None:
             (claims if e["claim"] else loose).append(e)
         elif e["at"] <= horizon:
-            e["overdue"] = e["at"] < now and not e["done"]
-            need.append(e)
+            e["overdue"] = passed(e["at"], e["clock"], now) and not e["done"]
+            if not e["done"] and is_stale(_pub(e), items, now):
+                e["backlog"] = True
+                backlog.append(e)
+            else:
+                need.append(e)
         else:
             later.append(e)
-    # 待读里窗口在安心线之内关闭的，也算“需要你看一眼”
-    closing = [r for r in reads if r["at"] and r["at"] <= horizon and not (r["done"] and r["at"] < now)]
-    for r in closing:
-        r["window"] = True
-        r["overdue"] = False
-        need.append(r)
     need.sort(key=lambda e: e["at"])
     later.sort(key=lambda e: e["at"])
+    backlog.sort(key=lambda e: e["at"], reverse=True)
+    loose.sort(key=lambda e: items.get(e["id"], {}).get("first_seen") or "", reverse=True)
+    loose.sort(key=lambda e: (not bool(e.get("work_next")), items.get(e["id"], {}).get("work_order", 99)))
 
     # AI 值班时刚看到、还没进总账的
     fresh = []
-    gen = xlys.parse_time(notes.get("generated"))
+    gen = xlys.recorded_time(notes.get("generated"), now)
     notes_live = bool(gen and (now - gen) <= dt.timedelta(hours=NOTES_FRESH_HOURS))
     # 和总账里任何一件（包括已经划掉、说过不用做的）对得上，就不再摆出来
     known = [it["title"] for it in app.all_items(led, st).values()]
     for i, f in enumerate(notes.get("fresh", []) if notes_live else []):
+        if (f.get("type") or "").startswith("read_") or xlys.invitation({"source": "wechat", **f}):
+            continue
         if any(xlys.similar(f.get("title") or "", t) >= 0.5 for t in known):
             continue
         at = moment(f.get("due"), f.get("time"))
-        if at and at < now:
+        if passed(at, f.get("time"), now):
             continue   # 已经过去的“刚看到”不再提
         fresh.append({"id": f"F{i}", "title": f.get("title"), "dom": f.get("dom") or "学校", "when": when_label(at, f.get("time"), now),
                       "at": xlys.iso(at) if at else None, "clock": f.get("time"),
@@ -223,12 +359,15 @@ def build_duty() -> dict:
         mine_later = [e for e in later if e["dom"] == dom]
         mine_loose = [e for e in loose if e["dom"] == dom]
         mine_claims = [e for e in claims if e["dom"] == dom]
+        work = sum(bool(e.get("work_next")) and not e["done"] for e in mine_loose)
         nxt = next((e for e in mine_later if not e["done"]), None)
         if mine_now:
             status = f"今天有 {len(mine_now)} 件要你"
+        elif work:
+            status = f"{work} 件公司分工在推进"
         elif nxt:
             status = f"{nxt['when']}之前不用管"
-        elif mine_loose or mine_claims:
+        elif any(not e["done"] for e in mine_loose + mine_claims):
             status = "没有定了日期的事"
         else:
             status = "空的"
@@ -238,25 +377,35 @@ def build_duty() -> dict:
                       "claims": [_pub(e) for e in mine_claims],
                       "open": sum(1 for e in mine_now + mine_later + mine_loose if not e["done"])})
 
-    shelf_pool = [r for r in reads if r not in closing]
+    shelf_pool = reads
     shelf_pool.sort(key=lambda r: (r["at"] is None, r["at"] or now, r["type"] != "read_opp"))
     shelf = shelf_pool[:SHELF_MAX]
 
-    sources = xlys.source_status(xlys.read_jsonl(xlys.path("scanlog.jsonl")), cfg, now)
+    sources = xlys.source_status(xlys.read_jsonl(xlys.path("scanlog.jsonl")), cfg, now, led)
+    warning = stale_scan_note(gen, now, sources, bool(cfg.get("automation_id")))
     gaps = []
     for s in sources:
         if s["state"] == "off":
             gaps.append(f"{s['name']}没接入")
+        elif s["id"] == "wechat":
+            if s["state"] != "ok":
+                gaps.append("微信只读到部分消息" if s.get("visible_at") else "微信读取情况待核实")
+        elif s["id"] == "xxt" and s["state"] in ("warn", "fail"):
+            gaps.append("学习通需要重新登录" if "登录学习通" in s.get("note", "") else "学习通列表未读全")
+        elif s["id"] == "minutes" and s.get("warning"):
+            continue   # 已在顶部展示
         elif s["state"] == "fail":
             gaps.append(f"{s['name']}这次没读到")
-        elif s["id"] == "wechat":
-            gaps.append("微信里的图片和语音读不到")
-    # 取读得最早的那个来源的时间：安心线只能保证到这一刻为止
-    last = min((s["scanned"] for s in sources if s["state"] in ("ok", "warn") and re.match(r"\d", s.get("scanned") or "")), default="还没扫过")
-    # 读得太久之前的来源：那句话只能算到那时为止，必须跟那句话一起说出来
+        elif s["state"] == "warn":
+            gaps.append(f"{s['name']}的记录待核实")
+    # 按实际经过的时间排序，跨年时不能按月日字符串排序。失败不算成功读取。
+    usable = [s for s in sources if s["state"] in ("ok", "warn") and s.get("age_hours") is not None]
+    first = max(usable, key=lambda s: s["age_hours"], default=None)
+    last = (xlys.fmt_mdhm(first["coverage_at"]) if first and first.get("coverage_at")
+            else first["scanned"] if first else "未知")
     limit = {"wechat": 12, "minutes": 24}
-    stale = [{"id": s["id"], "name": s["name"].split("（")[0], "hours": round(s["age_hours"])} for s in sources
-             if s["id"] in limit and s["state"] != "off" and (s.get("age_hours") or 0) >= limit[s["id"]] and (s.get("age_hours") or 0) < 1e6]
+    stale = [{"id": s["id"], "name": s["name"].split("（")[0], "hours": round(s["age_hours"])}
+             for s in usable if s["id"] in limit and s["age_hours"] > limit[s["id"]]]
     notes_label = None
     if notes_live and gen.date() != now.date():
         notes_label = ("昨天" if (now.date() - gen.date()).days == 1 else f"{gen.month}/{gen.day}") + gen.strftime(" %H:%M")
@@ -268,16 +417,20 @@ def build_duty() -> dict:
     hl = when_label(horizon, horizon.strftime("%H:%M"), now)
     day = when_label(horizon, None, now)
     tail = f"{day}到点的还有 {n_soon} 件，要准备的话今天动手。" if n_soon else ""
+    scope = "已收录的事项里，" if warning or gaps else ""
     if n == 0:
-        line = f"到{hl} 前，没有必须由你处理的事。" + tail
+        line = f"{scope}到{hl} 前，没有必须由你处理的事。" + tail
+    elif scope:
+        line = f"{scope}到{hl} 前有 {n} 件需要你。" + tail
     else:
         line = f"到{hl} 前，只有这 {n} 件需要你，其他都不用想。" + tail
     return {"now": xlys.iso(now), "horizon": xlys.iso(horizon), "line": line, "need": [_pub(e) for e in need], "soon": [_pub(e) for e in soon],
-            "need_n": n, "fresh": fresh, "rooms": rooms, "shelf": [_pub(r) for r in shelf], "shelf_more": len(shelf_pool) - len(shelf),
+            "backlog": [_pub(e) for e in backlog], "need_n": n, "fresh": fresh, "rooms": rooms, "shelf": [_pub(r) for r in shelf], "shelf_more": len(shelf_pool) - len(shelf),
             "shelf_rest": [_pub(r) for r in shelf_pool[SHELF_MAX:]],
-            "loose_total": len(loose), "claims_total": len(claims), "counts": counts, "gaps": gaps, "scanned": last,
+            "loose_total": sum(not e["done"] for e in loose), "claims_total": counts["claims_undated"],
+            "counts": counts, "gaps": gaps, "scanned": last,
             "stale": stale, "notes_label": notes_label,
-            "sources": sources, "notes_at": notes.get("generated"), "undo": len(app.load_undo())}
+            "sources": sources, "notes_at": xlys.iso(gen) if gen else None, "stale_note": warning, "undo": len(app.load_undo())}
 
 
 # ---------------------------------------------------------------- 文字版
@@ -300,8 +453,9 @@ def render_text(d: dict | None = None, b: dict | None = None) -> str:
     d = d or build_duty()
     b = b or brief.from_duty(d, write_latest=False)
     out = [b["headline"].replace("。", "。\n", 1).strip() if b["headline"].count("。") > 1 else b["headline"], ""]
-    if d.get("stale"):
-        out[1:1] = ["（" + "、".join(f"{x['name']}是 {x['hours']} 小时前读的" for x in d["stale"]) + "，这句话只算到那时为止。）"]
+    stale = [x for x in d.get("stale", []) if x["id"] != "wechat" and not b.get("stale_note")]
+    if stale:
+        out[1:1] = ["（" + "、".join(f"{x['name']}是 {x['hours']} 小时前读的" for x in stale) + "。）"]
     if b.get("stale_scan"):
         out.append(b["stale_note"])
         out.append("")
@@ -337,62 +491,112 @@ def render_text(d: dict | None = None, b: dict | None = None) -> str:
     for r in d["rooms"]:
         if r["next"]:
             tail = f"{r['next']['when']} · {r['next']['title']}"
-        elif r["loose"]:
-            tail = f"没有定了日期的事（{len(r['loose'])} 件挂着）"
         else:
-            tail = "没有事"
+            tail = "没有其他定了日期的事"
+        loose = sum(not e["done"] for e in r["loose"])
+        claims = sum(not e["done"] for e in r["claims"])
+        undated = ([f"{loose} 件还没定日期"] if loose else []) + ([f"{claims} 件待认领（没定日期）"] if claims else [])
+        if undated:
+            tail = "，".join(([tail] if r["next"] else []) + undated)
         out.append(f"· {r['dom']}：{tail}")
-    if d["shelf"]:
-        out += ["", "值得你亲自读："] + [f"· {r['title']}" for r in d["shelf"]]
-    out += ["", "前提：" + ("；".join(d["gaps"]) if d["gaps"] else "各来源都读到了") + f"。各来源至少读到 {d['scanned']}。"]
+    shelf = [r for r in d["shelf"] if not r["done"]]
+    if shelf:
+        out += ["", "值得你亲自读："] + [f"· {r['title']}" for r in shelf]
+    if d["gaps"]:
+        out += ["", "前提：" + "；".join(d["gaps"]) + "。"]
     return "\n".join(out)
 
 
 # ---------------------------------------------------------------- 随口问
-def ask(q: str) -> dict:
-    """脑子里冒出一件事：告诉他在不在、什么时候需要他、推进到哪了。"""
-    r = app.forgot(q)
-    d = build_duty()
-    hit = r.get("hit")
-    by_id = {}
-    for e in d["need"]:
-        for i in e["ids"]:
-            by_id[i] = (e, "need")
+def _closed_note(it: dict, st: dict, led: dict) -> str:
+    """用成员本身的状态判断。当天划掉的成员仍可能出现在未完成的合并件里。"""
+    iid = it["id"]
+    if app.is_done(it, st, led)[0]:
+        if iid in st["done"]:
+            return "已完成。"
+        if iid in st["auto"]:
+            return "已自动了结。" if st["auto"][iid].get("kind") != "done" else "已自动了结，记录为已完成。"
+        if app.scheduled_completion(iid, st, led) is True or it.get("source") == "chaoxi":
+            return "朝夕里已勾选完成。"
+        return "来源已了结。"
+    if iid in st["skip"]:
+        return f"已略过（{st['skip'][iid]['why']}）。"
+    if iid in st["dropped"]:
+        return f"已放下，{st['dropped'][iid]['cond']}。"
+    return ""
+
+
+def _find_entry(iid: str, d: dict) -> dict | None:
+    for e in d["need"] + d.get("backlog", []) + d["shelf"] + d["shelf_rest"]:
+        if iid in e["ids"]:
+            return e
     for room in d["rooms"]:
-        for key in ("later", "loose", "claims"):
-            for e in room[key]:
-                for i in e["ids"]:
-                    by_id.setdefault(i, (e, key))
-    for e in d["shelf"]:
-        by_id.setdefault(e["id"], (e, "shelf"))
+        for e in room["later"] + room["loose"] + room["claims"]:
+            if iid in e["ids"]:
+                return e
+    return None
+
+
+def _entry_note(e: dict, st: dict) -> str:
+    when = e["when"] if e["date"] else "还没定日期"
+    if e["claim"]:
+        return f"{when}。还不确定是不是你的，等你认领。"
+    if e.get("schedule_note"):
+        return f"{when}。{e['schedule_note']}"
+    if e["type"].startswith("read_"):
+        note = f"在待读里，{when}。"
+    elif e.get("backlog"):
+        note = f"{when}已过期，放在旧事待核里，未确认是否完成。"
+    elif e.get("overdue"):
+        note = f"{when}已过点，仍在待办里。"
+    else:
+        note = f"{when}，仍在待办里。"
+    if not any(i in st["kept"] for i in e["ids"]):
+        note += (e.get("advance") or {}).get("you") or ""
+    return note
+
+
+def ask(q: str, *, record: bool = True) -> dict:
+    """检索命中后先核对总账状态，再找简报位置。只有真实折叠或仅来源命中才提供拿回。"""
+    led, st = app.load_ledger(), app.load_state()
+    r = app.forgot(q, led=led, st=st, record=record)
+    hit = r.get("hit")
     entry = None
     if not hit:
         unchecked = "、".join(r.get("unchecked") or [])
-        say = "我查过的地方都没有这件事。" + (f"（{unchecked}没查到。）" if unchecked else "") + "要我现在记下来吗？"
+        say = "现有记录里没找到这件事。" + (f"（{unchecked}未核实完整。）" if unchecked else "") + "要我现在记下来吗？"
         state = "none"
-    elif hit.get("id") in by_id:
-        entry, where = by_id[hit["id"]]
-        sure = "在。" if hit.get("sure") else "可能是这件："
-        if where == "need":
-            say = f"{sure}{entry['title']}，{entry['when']}，在今天要你的那几件里。"
-        elif where == "later":
-            say = f"{sure}{entry['title']}，{entry['when']}才需要你，现在不用想。"
-        elif where == "loose":
-            say = f"{sure}{entry['title']}，记着的，还没定日期。"
-        elif where == "claims":
-            say = f"{sure}{entry['title']}，我看到了，但拿不准是不是你的，在等你认领。"
-        else:
-            say = f"{sure}{entry['title']}，在待读里。"
-        a = entry.get("advance") or {}
-        if a.get("you"):
-            say += f"我备过了，你只需：{a['you']}"
-        state = "held"
-    elif hit.get("where") == "source" or hit.get("id"):
-        say = f"来源里有（{hit.get('ref')}），但我没把它放到你面前。" + ("这算我漏了。" if hit.get("where") == "source" else "它被折叠了。") + "要拿回来吗？"
+    elif hit["where"] == "source":
+        say = f"只在{hit['ref']}里找到「{hit['show']}」，还没进总账。要拿回来吗？"
         state = "missed"
     else:
-        say = "没对上。要我记下来吗？"
-        state = "none"
+        iid = hit["id"]
+        it = st["added"].get(iid) or led["items"][iid]
+        state = "held"
+        title = hit["show"]
+        note = _closed_note(it, st, led)
+        if not note and hit["grp"] == "past" and it.get("whose") == "past" and it.get("by") == "ai":
+            note = "这件事已过去。" + (it.get("reason") or "")
+        if not note and hit["grp"] == "rejected":
+            note = "你已标记这件事不是你的。"
+        if not note and hit["where"] == "fold":
+            state = "missed"
+            note = f"已折叠（{xlys.FOLD_GROUPS[hit['grp']]}）。要拿回来吗？"
+        if not note:
+            entry = _find_entry(iid, build_duty(led=led, st=st))
+            if entry:
+                title = entry["title"]
+                note = _entry_note(entry, st)
+            elif it["type"].startswith("read_"):
+                note = "待读期限已过。"
+            elif it.get("whose") == "past":
+                note = "记录显示这件事已过去。"
+            else:
+                note = "总账有记录，当前简报里没有列出。"
+        if it["source"] == "minutes" and (state == "missed" or (entry and entry["claim"])):
+            note = "录音归属待核，不能据此确认你答应过。" + note
+        prefix = "按现有记录，" if xlys.SOURCE_NAMES.get(it["source"]) in r["unchecked"] else "在。"
+        say = (prefix if hit["sure"] else "可能是这件：") + f"{title}，{note}"
     return {"q": q, "state": state, "say": say, "entry": entry, "hit": hit, "sure": bool(hit and hit.get("sure"))}
 
 

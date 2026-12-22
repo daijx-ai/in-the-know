@@ -30,8 +30,10 @@ GROUP_KEYS = ["you", "say", "ai", "wait", "stale", "settled"]
 class BriefEnv(Env):
     def setUp(self):
         super().setUp()
+        self.write_config(wechat={"tiers": {"自己读": ["合成群"]}})
         self.cand_file("20261109-085000.json", ITEMS,
-                       scans=[{"source": "wechat", "state": "ok", "range": "合成", "read": "7 条", "found": 7, "note": "合成"}])
+                       scans=[{"source": "wechat", "state": "ok", "range": "合成", "read": "7 条", "found": 7, "note": "合成"}],
+                       wechat_cursor={"合成群": self.NOW})
         merge.main([])
         self.ids = {v["title"]: k for k, v in self.ledger()["items"].items()}
         self._denv = {k: os.environ.get(k) for k in ("XLYS_DISPATCH_FAKE", "FAKE_AGENT_LOG", "FAKE_AGENT_FAIL", "XLYS_BRIEF_NO_WRITE")}
@@ -53,7 +55,8 @@ class BriefEnv(Env):
             i["等助教回复实验分组"]: {"did": "你 11/8 问过助教", "you": "什么都不用做，等助教周一回复。", "artifact": None, "blocked": None, "time": None},
             i["写课程论文"]: {"did": "题目和格式要求在课程群 11/8 09:10", "you": "把题目交给 Codex 写初稿，你看一遍再交", "artifact": None, "blocked": None, "time": "23:00"},
             "B-shetuan": {"did": "社长 11/9 08:30 说活动取消", "you": "点完成就行。", "artifact": None, "blocked": None, "time": None,
-                          "settle": {"kind": "moot", "evidence": "社团群 11/9 08:30 社长：“周日活动取消，钱不用交了”"}},
+                          "settle": {"kind": "moot", "evidence": "社团群 11/9 08:30 社长：“周日活动取消，钱不用交了”",
+                                     "ids": [i["社团活动报名"], i["社团活动交钱"]]}},
         }
         adv.update(over.pop("advance", {}))
         body = {"generated": generated or self.NOW, "by": "ai", "advance": adv, "fresh": [],
@@ -232,7 +235,8 @@ class BriefTests(BriefEnv):
         self.notes(generated="2026-11-13T07:30:00+08:00")
         b = brief.build(write_latest=False)
         self.assertEqual(sorted(self.groups(b)["stale"]), sorted(["教务处签字", "拍板：要不要申请三好学生", "等助教回复实验分组", "写课程论文", "交手写作业", "社团活动报名 + 交钱"]))
-        self.assertEqual(b["headline"], "到明天 07:30 前，没有必须由你处理的事。")
+        self.assertEqual(b["headline"], "到明天 07:30 前，已收录的事项里没有必须由你处理的事。")
+        self.assertIn("11/9 09:00", b["stale_note"])
         settle.apply()                                                   # 有证据的从“核不到”移到“已替你结掉”
         self.assertEqual(len(self.groups()["stale"]), 4)
         undo_n = len(app.load_undo())
@@ -282,7 +286,7 @@ class BriefTests(BriefEnv):
         self.notes(generated="2026-11-08T07:30:00+08:00")
         b = brief.build(write_latest=False)
         self.assertTrue(b["stale_scan"])
-        self.assertEqual(b["stale_note"], "今天的扫描还没跑成，上次是昨天 07:30。昨天 07:30 之后的微信还没读过，下面可能漏了新的事。"
+        self.assertEqual(b["stale_note"], "简报上次生成于昨天 07:30。今天的简报还没更新。"
                                           "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。")
         self.assertIn(b["stale_note"], duty.render_text())
         import push
@@ -294,7 +298,8 @@ class BriefTests(BriefEnv):
         (self.data / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
         self.notes(generated="2026-11-07T07:31:00+08:00")
         note = brief.build(write_latest=False)["stale_note"]
-        self.assertTrue(note.startswith("每天的扫描已经 2 天没跑成，上次是 11/7 07:31。11/7 07:31 之后的微信还没读过"), note)
+        self.assertTrue(note.startswith("简报上次生成于11/7 07:31。今天的简报还没更新。"), note)
+        self.assertNotIn("之后的微信还没读过", note)
         # 今天到点检查时没网：说出原因，叫他等网好了再补跑
         (self.data / "scan-precheck.json").write_text(json.dumps({"at": "2026-11-09T07:30:05+08:00", "code": 2, "msg": "连不上模型服务"}))
         note = brief.build(write_latest=False)["stale_note"]
@@ -320,6 +325,7 @@ class BriefTests(BriefEnv):
         self.assertFalse(b["stale_scan"]); self.assertIsNone(b["stale_note"])
 
     def test_no_stale_warning_without_ai_scan(self):
+        self.write_config(sources={"chaoxi": True, "wechat": False})
         self.notes(generated="2026-11-08T07:30:00+08:00")
         self.assertFalse(brief.build(write_latest=False)["stale_scan"])
 
@@ -464,6 +470,31 @@ class BriefHttpTests(BriefEnv):
             with urllib.request.urlopen(r) as f: return f.status, json.loads(f.read())
         except urllib.error.HTTPError as e:
             with e: return e.code, json.loads(e.read())
+
+    def test_menu_rejects_missing_bundle_member_and_reports_partial_failure(self):
+        from unittest import mock
+        a, b = self.ids["社团活动报名"], self.ids["社团活动交钱"]
+        def menu(action):
+            return self.req("/api/brief/act", {"id": "B-shetuan", "act": action})
+        self.notes(bundles=[{"id": "B-shetuan", "ids": [a, "missing"], "due": "2026-11-09"}])
+        for action in ("done", "skip"):
+            code, result = menu(action)
+            self.assertEqual(code, 400)
+            self.assertIn("缺失", result["error"])
+            self.assertFalse(app.load_state()["done"] or app.load_state()["skip"])
+        self.notes()
+        led = app.load_ledger()
+        led["items"][b]["chaoxi"] = {"item_id": "fake", "kind": "checklist"}
+        app.xlys.write_json(self.data / "ledger.json", led)
+        self.chaoxi([{"id": "fake", "title": "社团活动交钱", "date": None}])
+        with mock.patch.dict(os.environ, {"FAKE_CHAOXI_FAIL": "1"}):
+            code, result = menu("done")
+            self.assertEqual(code, 409)
+            self.assertIn("已撤回前 1 条", result["error"])
+            self.assertFalse(app.load_state()["done"])
+        self.assertEqual(menu("done")[0], 200)
+        self.assertEqual(set(app.load_state()["done"]), {a, b})
+        self.assertTrue(self.cx()["items"][0]["completed"])
 
     def test_brief_act_undo_and_dispatch_409(self):
         settle.apply()

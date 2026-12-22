@@ -103,6 +103,25 @@ class RescheduleTests(BriefEnv):
         self.assertEqual(self.cx()["items"], [], "撤销第一次改期：朝夕那条删掉")
         self.assertEqual(self.state()["sched"], {})
 
+    def test_cross_day_capture_uses_request_and_exact_date(self):
+        import collect
+        iid = self.ids["教务处签字"]
+        brief.act(iid, "reschedule", {"when": "tomorrow"})
+        cx = self.cx()
+        captured = cx["items"][0]
+        captured["completed"] = True
+        for minute, date, request, done in [(0, "2026-11-09", captured["capture_request_id"], False),
+                                             (1, "2026-11-10", "xlys-other", False),
+                                             (2, "2026-11-10", captured["capture_request_id"], True)]:
+            os.environ["XLYS_NOW"] = f"2026-11-11T09:0{minute}:00+08:00"
+            captured.update(date=date, capture_request_id=request)
+            self.cx_state.write_text(json.dumps(cx))
+            collect.main(["--only", "chaoxi"])
+            self.merge()
+            self.assertEqual(self.item(iid) is None, done)
+            self.assertEqual(iid in app.build_view()["S"]["done"], done)
+        self.assertEqual(len(self.calls("--capture")), 1)
+
     def test_scheduled_overdue_follows_scheduled_time(self):
         iid = self.ids["教务处签字"]
         brief.act(iid, "reschedule", {"when": "tonight"})
@@ -158,7 +177,7 @@ class RescheduleTests(BriefEnv):
         self.assertEqual(self.item(iid, b)["when"], "明天")
         self.assertEqual(self.calls("--capture") + self.calls("--change"), [])
 
-    def test_native_chaoxi_item_is_not_duplicated(self):
+    def test_native_chaoxi_checklist_is_not_rescheduled(self):
         iid = self.ids["教务处签字"]
         led = self.ledger(); led["items"][iid]["chaoxi"] = {"item_id": "CX-1", "kind": "checklist"}
         (self.data / "ledger.json").write_text(json.dumps(led, ensure_ascii=False))
@@ -199,6 +218,8 @@ class ReplyRescheduleTests(BriefEnv):
         super().setUp()
         p = mock.patch.object(app, "start_refresh", lambda *a, **k: {})
         p.start(); self.addCleanup(p.stop)
+        q = mock.patch.object(reply, "from_real_inbound", lambda text: True)   # 来源校验在 test_reply.py 里测
+        q.start(); self.addCleanup(q.stop)
 
     def run_reply(self, text):
         buf = io.StringIO()
