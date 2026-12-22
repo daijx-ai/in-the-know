@@ -22,8 +22,8 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app  # noqa: E402
 import xlys  # noqa: E402
-from app import sched_key  # noqa: E402
 
 def guess_dom(text: str, hints: list | None = None) -> str:
     """按 config.json 的 dom_hints 猜领域；都不中算“个人”。"""
@@ -46,16 +46,41 @@ def run_json(cmd: list, stdin: str | None = None, timeout: int = 60) -> dict:
 
 
 # ---------------------------------------------------------------- 朝夕
+def _chaoxi_back(cfg: dict, today: dt.date) -> dt.date:
+    """往回看到哪天：平时看前几天；电脑关了好几天就从上次读到朝夕的那天接上（朝夕一次最多查 31 天）。"""
+    last = next((t for r in reversed(xlys.read_jsonl(xlys.path("scanlog.jsonl")))
+                 if r.get("source") == "chaoxi" and r.get("state") == "ok" and (t := xlys.parse_time(r.get("finished")))), None)
+    gap = (today - last.astimezone(xlys.TZ).date()).days if last else 0
+    return today - dt.timedelta(days=max(int(cfg.get("chaoxi_back_days", 3)), min(gap, 31 - int(cfg.get("chaoxi_days", 7)))))
+
+
+def _chaoxi_row(s: dict, day: str, skipped: set) -> dict | None:
+    """日程里的一行 → 这件一次性的事现在什么样。跳过、暂定、重复的，或者字段对不上的，都不算证据。"""
+    item_id = s.get("id")
+    if (not item_id or item_id in skipped or s.get("date") != day or s.get("tentative") is not False
+            or s.get("feishu_readonly") is not False or not isinstance(s.get("completed"), bool)
+            or s.get("repeat_rule") != "none" or not str(s.get("occurrence_id") or "").startswith(f"{item_id}:")):
+        return None
+    return {k: s.get(k) for k in ("time", "completed", "revision", "occurrence_id", "repeat_rule")} | {"item_id": item_id, "date": day}
+
+
 def collect_chaoxi(cfg: dict, ts: str) -> tuple[list, dict, dict]:
     started = xlys.iso()
     today = xlys.now().date()
     to = today + dt.timedelta(days=cfg.get("chaoxi_days", 7) - 1)
-    back = today - dt.timedelta(days=int(cfg.get("chaoxi_back_days", 3)))   # 前几天没勾的，第二天早上问一句
-    # 只核对本地已绑定且本轮应查到的日程。merge 按键更新，缺失也须覆盖旧的勾选。
-    scheduled = (xlys.read_json(xlys.path("state.json")) or {}).get("sched") or {}
-    links = {key: {"date": sc["date"], "completed": None, "observed_at": started}
-             for sc in scheduled.values() if (key := sched_key(sc))
-             and back.isoformat() <= (sc.get("date") or "") <= to.isoformat()}
+    back = _chaoxi_back(cfg, today)   # 前几天没勾的，第二天早上问一句
+    led, st = app.load_ledger(), app.load_state()
+    items = app.all_items(led, st)
+    # 排进过朝夕的：这次该核对的先记成“没核实”，读到了再填。merge 按键更新，缺失也须覆盖旧的勾选。
+    # 从原始记录里取：在朝夕里删掉的那条也接着看，他恢复了就跟回来。
+    sched = {}
+    for iid, sc in ((xlys.read_json(xlys.path("state.json")) or {}).get("sched") or {}).items():
+        sc = st["sched"].get(iid, sc)
+        near = back.isoformat() <= (sc.get("date") or "") <= to.isoformat()
+        open_ = iid in items and iid not in st["skip"] and not app.is_done(items[iid], st, led)[0]
+        if app.sched_key(sc) and (near or open_):
+            sched[app.sched_key(sc)] = (iid, sc)
+    links = {key: {"date": sc.get("date"), "completed": None, "observed_at": started} for key, (_, sc) in sched.items()}
     try:
         q = run_json([cfg["chaoxi_bin"], "--query", *cfg.get("chaoxi_args", [])],
                      json.dumps({"from": back.isoformat(), "to": to.isoformat()}), timeout=30)
@@ -65,55 +90,38 @@ def collect_chaoxi(cfg: dict, ts: str) -> tuple[list, dict, dict]:
         return [], links, xlys.scanlog_row("chaoxi", started, "fail", note=f"朝夕 --query 失败：{e}")
     q["_meta"] = {"scanned": xlys.iso(), "from": back.isoformat(), "to": to.isoformat()}
     xlys.write_json(xlys.path("raw", "chaoxi", f"{ts}.json"), q)
-    cands, seen = [], set()
+    cands = []
     n_sched = 0
     n_past = 0
+    rows = {}      # 编号 → 朝夕里现在什么样；None = 这次看不准
+    asked = set()  # 这次已经按“没勾”收进来的
     for d in q.get("days", []):
         skipped = {r.get("id") for r in d.get("skipped", [])}
         for s in d.get("schedule", []):
             item_id = s.get("id")
             crid = s.get("capture_request_id") or ""
-            key = crid if crid.startswith("xlys-") else f"cx:{item_id}"
-            link = links.get(key)
-            if link and link["date"] == d.get("date"):
-                # 过去的日期也要核对。缺行、重复命中、跳过或暂定均不是完成证据。
-                if (key in seen or not item_id or item_id in skipped or s.get("date") != d["date"]
-                        or s.get("tentative") is not False or s.get("feishu_readonly") is not False
-                        or not isinstance(s.get("completed"), bool) or s.get("repeat_rule") != "none"
-                        or s.get("occurrence_id") != f"{item_id}:{d['date']}"):
-                    link["completed"] = None
-                else:
-                    link.update(item_id=item_id, time=s.get("time"), completed=s.get("completed"),
-                                revision=s.get("revision"), occurrence_id=s.get("occurrence_id"),
-                                repeat_rule=s.get("repeat_rule"))
-                seen.add(key)
+            fact = _chaoxi_row(s, d.get("date"), skipped)
+            for key in {f"cx:{item_id}", crid} - {""}:
+                rows[key] = None if key in rows else fact   # 同一条出现两次：说不清是哪次
             if not d.get("date") or item_id in skipped:
                 continue
-            if d["date"] < today.isoformat():
+            if d["date"] >= today.isoformat():
+                n_sched += 1
+            elif fact and not fact["completed"] and not crid.startswith("xlys-"):
                 # 2026-11-25：朝夕顶部只提醒当天过点的事；更早那几天没勾的一次性日程，交给这里第二天早上问一句
-                if (s.get("completed") is False and s.get("repeat_rule") in (None, "none") and not s.get("feishu_readonly")
-                        and not s.get("tentative") and not crid.startswith("xlys-") and item_id and s.get("occurrence_id")):
-                    n_past += 1
-                    cands.append({
-                        "source": "chaoxi", "source_ref": f"日程·{s['occurrence_id']}", "quote": s["title"][:60],
-                        "title": s["title"], "type": "due", "dom": guess_dom(s["title"] + (s.get("note") or "")),
-                        "due": d["date"], "due_note": (f"{s['time']} " if s.get("time") else "") + "朝夕里那天没勾",
-                        "change": None, "whose": "mine", "reason": "你排在朝夕里，那天过了还没勾", "confidence": 0.9,
-                        "by": "rule", "completed": False,
-                        "chaoxi": {"item_id": s["id"], "occurrence_id": s["occurrence_id"], "revision": s.get("revision"),
-                                   "kind": "schedule", "date": d["date"]},
-                    })
-                continue
-            n_sched += 1
+                n_past += 1
+                asked.add(item_id)
+                cands.append(_chaoxi_cand(fact, s["title"], s.get("note"), "朝夕里那天没勾", "你排在朝夕里，那天过了还没勾"))
     for c in q.get("checklist", []):
         crid = c.get("capture_request_id") or ""
+        fact = {"item_id": c["id"], "date": None, "time": None, "completed": c.get("completed"),
+                "revision": c.get("revision"), "checklist": True}
+        rows[f"cx:{c['id']}"] = fact
         if crid.startswith("xlys-"):
-            if crid in links and links[crid].get("date"):
-                links[crid]["completed"] = None
-                continue
-            links[crid] = {"item_id": c["id"], "date": None, "time": None, "completed": c.get("completed"),
-                           "revision": c.get("revision"), "checklist": True, "observed_at": started}
+            rows[crid] = fact
+            links.setdefault(crid, {**fact, "observed_at": started})
             continue
+        asked.add(c["id"])
         cands.append({
             "source": "chaoxi", "source_ref": f"清单·{c['id']}", "quote": c["title"][:60], "title": c["title"],
             "type": "do", "dom": guess_dom(c["title"] + c.get("note", "")), "due": None, "due_note": "",
@@ -121,6 +129,45 @@ def collect_chaoxi(cfg: dict, ts: str) -> tuple[list, dict, dict]:
             "completed": bool(c.get("completed")),
             "chaoxi": {"item_id": c["id"], "revision": c.get("revision"), "kind": "checklist"},
         })
+
+    def look(key: str, target: dict) -> dict:
+        """这次查到的优先；没查到的（改到很远、或者删了）按编号单独看一眼。看不准返回 {}。"""
+        if key in rows:
+            return rows[key] or {}
+        try:
+            loc = app.chaoxi_peek(target, cfg)
+        except app.ChaoxiError:
+            return {}
+        if loc is None:
+            return {"gone": True} if rows else {}   # 朝夕里这次一条都没有：更像是换了数据，不能当成他全删了
+        if loc["repeat"] != "none" or loc["tentative"] or loc["readonly"]:
+            return {}
+        return {k: loc.get(k) for k in ("item_id", "date", "time", "completed", "revision", "occurrence_id", "checklist")} | {"repeat_rule": "none"}
+
+    for key, (iid, sc) in sched.items():
+        fact = look(key, {"item_id": sc["item_id"]} if sc.get("item_id") else {"capture_request_id": sc["request_id"]})
+        if fact.get("gone") and app.scheduled_completion(iid, st, led):
+            links.pop(key)   # 勾过之后才删的：还是做完了
+        else:
+            links[key].update(fact)
+    # 总账里从朝夕来的事：他在朝夕里补勾、改了时间、给清单加了日期、删掉了，都跟上
+    for it in led["items"].values():
+        cx = it.get("chaoxi") or {}
+        item_id = cx.get("item_id")
+        if not item_id or item_id in asked:
+            continue
+        if f"cx:{item_id}" not in rows and (it["id"] in st["skip"] or app.is_done(it, st, led)[0]):
+            continue
+        fact = look(f"cx:{item_id}", {"item_id": item_id})
+        if fact.get("gone"):
+            ref = f"清单·{item_id}" if cx.get("kind") != "schedule" else f"日程·{cx.get('occurrence_id')}"
+            cands.append({"source": "chaoxi", "source_ref": ref, "title": it["title"], "type": it["type"], "dom": it.get("dom"), "due": None,
+                          "whose": "mine", "by": "rule", "completed": True, "gone": True, "chaoxi": cx})
+        elif fact.get("occurrence_id"):
+            c = _chaoxi_cand(fact, it["title"], None, "朝夕里排在这天", "你排在朝夕里")
+            if it["source"] != "chaoxi":
+                c["due"] = None   # 别处来的事有自己的截止，朝夕里哪天做不改它
+            cands.append(c)
     open_n = sum(1 for c in cands if not c["completed"])
     row = xlys.scanlog_row("chaoxi", started, "ok",
                            range_=f"{back.month}/{back.day}–{to.month}/{to.day} 日程 · 全部清单",
@@ -128,6 +175,17 @@ def collect_chaoxi(cfg: dict, ts: str) -> tuple[list, dict, dict]:
                            found=open_n,
                            note="只读 --query；记录了 revision，供之后改动时核对")
     return cands, links, row
+
+
+def _chaoxi_cand(fact: dict, title: str, note: str | None, due_note: str, reason: str) -> dict:
+    return {
+        "source": "chaoxi", "source_ref": f"日程·{fact['occurrence_id']}", "quote": title[:60],
+        "title": title, "type": "due", "dom": guess_dom(title + (note or "")),
+        "due": fact["date"], "due_note": (f"{fact['time']} " if fact.get("time") else "") + due_note,
+        "change": None, "whose": "mine", "reason": reason, "confidence": 0.9, "by": "rule", "completed": fact["completed"],
+        "chaoxi": {"item_id": fact["item_id"], "occurrence_id": fact["occurrence_id"], "revision": fact.get("revision"),
+                   "kind": "schedule", "date": fact["date"], "time": fact.get("time")},
+    }
 
 
 # ---------------------------------------------------------------- 录音（飞书妙记）
@@ -761,7 +819,7 @@ def main(argv=None) -> int:
             c, links, r = collect_chaoxi(cfg, ts)
             cands += c
         else:
-            r = xlys.scanlog_row("chaoxi", xlys.iso(), "off", note="config 里关闭了")
+            r = xlys.scanlog_row("chaoxi", xlys.iso(), "off", note="没装朝夕，或者 config 里关闭了")
         rows.append(r)
     if "minutes" in only:
         if cfg["sources"].get("minutes"):

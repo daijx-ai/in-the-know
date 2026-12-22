@@ -38,10 +38,15 @@ import WebKit
     @AppStorage("notifyMorning") var morning = true
     @AppStorage("notifyDue") var due = true
     @AppStorage("notifyDispatch") var dispatch = true
+    @AppStorage("notifyStudy") var study = true
     @AppStorage("projectDir") var projectDir = ""
     @AppStorage("port") var port = 0
     var onServiceChange: () -> Void = {}
     var authText: () -> String = { "" }
+    var sources: () -> [String]? = { nil }
+    var newGroups: () -> [String] = { [] }
+    var hasExams: () -> Bool = { false }
+    var connect: () -> Void = {}
 
     init() { refreshLogin() }
     func refreshLogin() {
@@ -66,10 +71,22 @@ struct SettingsView: View {
                 Toggle("登录时启动", isOn: Binding(get: { m.login }, set: { m.setLogin($0) }))
                 Text(m.loginNote).font(.caption).foregroundStyle(.secondary)
             }
+            Section("来源") {
+                LabeledContent("已接上") {
+                    Text(m.sources().map { $0.isEmpty ? "还没有" : $0.joined(separator: "、") } ?? "服务还没连上")
+                }
+                if !m.newGroups().isEmpty {
+                    Text("有 \(m.newGroups().count) 个群还没定怎么看：\(m.newGroups().prefix(3).joined(separator: "、"))\(m.newGroups().count > 3 ? "等" : "")。先按只看截止和点名处理。")
+                        .font(.callout)
+                }
+                Button("接入或调整来源…") { m.connect() }
+                Text("会打开终端，由 Claude Code 带你接微信、改每个群怎么看、换扫描时间").font(.caption).foregroundStyle(.secondary)
+            }
             Section("通知") {
                 Toggle("晨报：今天的新简报出来时一条", isOn: $m.morning)
                 Toggle("快到点：要你动手的事前 30 分钟", isOn: $m.due)
                 Toggle("交给 AI 的事做好或没做成", isOn: $m.dispatch)
+                if m.hasExams() { Toggle("考试前：晚上 9 点半问一句复习做到哪了", isOn: $m.study) }
                 Text("系统通知：\(m.authText())").font(.caption).foregroundStyle(.secondary)
             }
             Section("服务") {

@@ -5,6 +5,7 @@ import UserNotifications
 struct NoticeState: Codable, Equatable {
     var morningDay: String?                    // 哪天发过晨报
     var staleDay: String?                      // 哪天提醒过“扫描没跑成”
+    var studyDay: String?                      // 哪天晚上问过“复习做到哪了”
     var dueSent: [String] = []                 // "id|due"
     var dispatch: [String: String] = [:]       // id -> 上次看到的 dispatch.status
 
@@ -22,17 +23,17 @@ struct NoticeState: Codable, Equatable {
 }
 
 struct Notice: Equatable {
-    var kind: String   // morning | stale | due | dispatch
+    var kind: String   // morning | stale | study | due | dispatch
     var id: String
     var title: String
     var body: String
 }
 
-struct NoticePrefs { var morning = true, due = true, dispatch = true
+struct NoticePrefs { var morning = true, due = true, dispatch = true, study = true
     static var current: NoticePrefs {
         let d = UserDefaults.standard
         func b(_ k: String) -> Bool { d.object(forKey: k) == nil ? true : d.bool(forKey: k) }
-        return NoticePrefs(morning: b("notifyMorning"), due: b("notifyDue"), dispatch: b("notifyDispatch"))
+        return NoticePrefs(morning: b("notifyMorning"), due: b("notifyDue"), dispatch: b("notifyDispatch"), study: b("notifyStudy"))
     }
 }
 
@@ -42,18 +43,22 @@ enum NoticePlanner {
         var s = old, out: [Notice] = []
         let today = ISO.dayKey(now)
 
-        // 晨报：今天的新扫描出来了、今天还没发过，一天一条。
-        if !brief.staleScan, let scan = brief.scanDate, ISO.dayKey(scan) == today, s.morningDay != today {
+        // 晨报：今天的新扫描出来了、今天还没发过，一天一条。有来源没读全也照发，在后面注明。
+        if let scan = brief.scanDate, ISO.dayKey(scan) == today, s.morningDay != today {
             s.morningDay = today
             let n = brief.counts.needYou
-            if prefs.morning && n > 0 {
-                let first = brief.next?.title ?? (brief.group("you").items.first ?? brief.group("say").items.first)?.title
-                out.append(Notice(kind: "morning", id: "morning-\(today)", title: "心里有数",
-                                  body: "今天 \(n) 件需要你" + (first.map { "：\($0)" } ?? "")))
+            // 已经在晨报里说了，或者早上读全了（傍晚离上次读微信满 12 小时会变黄，那不算没扫成），今天不再另发“可能不完整”
+            if n > 0 || !brief.staleScan { s.staleDay = today }
+            if n > 0 {
+                if prefs.morning {
+                    let first = brief.next?.title ?? (brief.group("you").items.first ?? brief.group("say").items.first)?.title
+                    out.append(Notice(kind: "morning", id: "morning-\(today)", title: "心里有数",
+                                      body: "今天 \(n) 件需要你" + (first.map { "：\($0)" } ?? "") + (brief.staleScan ? "（有来源没读全，点开看）" : "")))
+                }
             }
         }
 
-        // 简报或来源有缺口，9 点后一天提醒一次。
+        // 今天没扫成，或者扫了说没事、但来源有缺口：9 点后一天提醒一次。
         if brief.staleScan, Calendar.current.component(.hour, from: now) >= 9, s.staleDay != today {
             s.staleDay = today
             if prefs.morning {
@@ -62,8 +67,19 @@ enum NoticePlanner {
             }
         }
 
+        // 复习：晚上 9 点半后，今天的块还有没点完成的，问一句。一天一次，没做完也不催。
+        let clock = Calendar.current.dateComponents([.hour, .minute], from: now)
+        if brief.studyLeft > 0, clock.hour! * 60 + clock.minute! >= 21 * 60 + 30, s.studyDay != today {
+            s.studyDay = today
+            if prefs.study {
+                out.append(Notice(kind: "study", id: "study-\(today)", title: "今天的复习做到哪了？",
+                                  body: "还有 \(brief.studyLeft) 块没点完成。做完的点一下，没做的不用管，明天自动往后排。"))
+            }
+        }
+
         // 快到点：you 组里有具体时刻的事，到点前 30 分钟内提醒一次。排进朝夕的（scheduled）由朝夕提醒，这里不再发。
-        for it in brief.group("you").items {
+        // 没装朝夕的人，时刻多半是他自己在这里定的，等他一句话的、AI 在做的也要提醒。
+        for it in (brief.chaoxi ? ["you"] : ["you", "say", "ai"]).flatMap({ brief.group($0).items }) {
             guard it.scheduled == nil, let due = it.due, ISO.hasClockTime(due), let d = ISO.parse(due), !it.overdue else { continue }
             let key = "\(it.id)|\(due)"
             let left = d.timeIntervalSince(now)

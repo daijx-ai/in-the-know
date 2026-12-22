@@ -23,7 +23,7 @@ import xlys  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 UNDO_MAX = 50
-SRC_SHORT = {"chaoxi": "朝夕", "minutes": "录音", "files": "学校资料目录", "wechat": "微信", "mail": "邮箱", "assistant": "助理目录", "company": "公司飞书", "chats": "AI 对话", "xxt": "学习通", "manual": "随手记"}
+SRC_SHORT = {"chaoxi": "朝夕", "minutes": "录音", "files": "学校资料目录", "wechat": "微信", "mail": "邮箱", "assistant": "助理目录", "company": "公司飞书", "chats": "AI 对话", "xxt": "学习通", "study": "考试排期", "manual": "随手记"}
 class _Lock:
     """进程内可重入，再加一把跨进程的文件锁：每日扫描里跑的 settle.py 和本地服务是两个进程，都会读改写 state.json。"""
 
@@ -66,7 +66,22 @@ def load_state() -> dict:
     s = xlys.read_json(xlys.path("state.json")) or {}
     b = blank_state()
     b.update(s)
+    if b["sched"]:
+        follow_chaoxi(b, load_ledger())
     return b
+
+
+def follow_chaoxi(st: dict, led: dict) -> None:
+    """排好之后他又在朝夕里改了时间、或者删掉了：以朝夕为准。只认排好之后才读到的那次。"""
+    for iid, sc in list(st["sched"].items()):
+        link = led["links"].get(sched_key(sc)) or {}
+        if (link.get("observed_at") or "") <= (sc.get("at") or ""):
+            continue
+        if link.get("gone"):
+            st["sched"].pop(iid)   # 只是这条安排没了，事情还在，回到原来的日期
+        elif (link.get("item_id") and sc.get("item_id") in (None, link["item_id"]) and isinstance(link.get("completed"), bool)
+                and (link.get("date"), link.get("time")) != (sc.get("date"), sc.get("time"))):
+            st["sched"][iid] = {**sc, "date": link.get("date"), "time": link.get("time")}
 
 
 def save_state(s: dict) -> None:
@@ -119,8 +134,8 @@ def scheduled_completion(iid: str, st: dict, led: dict) -> bool | None:
     if sc.get("item_id") and item_id != sc["item_id"]:
         return None
     if day:
-        if (link.get("repeat_rule") != "none" or link.get("occurrence_id") != f"{item_id}:{day}"
-                or link.get("checklist")):
+        if (link.get("repeat_rule") != "none" or link.get("checklist")
+                or not str(link.get("occurrence_id") or "").startswith(f"{item_id}:")):
             return None
     elif not link.get("checklist"):
         return None
@@ -151,11 +166,10 @@ def is_done(it: dict, st: dict, led: dict) -> tuple[bool, str | None]:
         return True, st["done"][iid].get("at")
     if iid in st.get("auto", {}):   # 有证据、被自动了结的（scripts/settle.py）：和完成同义，可 reopen
         return True, st["auto"][iid].get("at")
-    if iid in st["sched"]:
-        if iid in st["skip"]:
-            return False, None
-        if scheduled_completion(iid, st, led) is True:
-            return True, None
+    if iid in st["skip"]:   # “不用做”会在朝夕里勾掉那一条，读回来的勾不能算成做完了
+        return False, None
+    if iid in st["sched"] and scheduled_completion(iid, st, led) is True:
+        return True, None
     receipt = it.get("xxt_progress") or {}
     if (it.get("whose") == "past" and receipt.get("status") in ("已提交", "已批阅", "待批阅", "已完成")
             and not st.get("reopened", {}).get(iid) and not st.get("kept", {}).get(iid)):
@@ -190,17 +204,12 @@ def native_schedule(it: dict, st: dict) -> bool:
 
 
 def chaoxi_link(it: dict, st: dict) -> dict | None:
-    """这件挂念在朝夕里对应哪条：来源是朝夕清单，或者排进过朝夕。"""
-    sc = st["sched"].get(it["id"])
-    if sc and sc.get("request_id"):
-        return {"target": {"capture_request_id": sc["request_id"]}, "kind": "captured", "date": sc.get("date")}
-    if sc and sc.get("native") and sc.get("item_id"):
-        return {"target": {"item_id": sc["item_id"]}, "kind": "schedule", "item_id": sc["item_id"], "date": sc.get("date")}
-    cx = it.get("chaoxi")
-    if cx and cx.get("item_id"):
-        return {"target": {"item_id": cx["item_id"]}, "kind": cx.get("kind", "checklist"), "item_id": cx["item_id"],
-                "date": cx.get("date") or (it.get("due") if cx.get("kind") == "schedule" else None)}
-    return None
+    """这件挂念在朝夕里对应哪条：排进过朝夕的那条，或者来源本来就是朝夕。"""
+    sc = st["sched"].get(it["id"]) or {}
+    if sc.get("request_id"):
+        return {"target": {"capture_request_id": sc["request_id"]}}
+    item_id = sc.get("item_id") if sc.get("native") else (it.get("chaoxi") or {}).get("item_id")
+    return {"target": {"item_id": item_id}} if item_id else None
 
 
 # ---------------------------------------------------------------- view
@@ -259,7 +268,7 @@ def build_view() -> dict:
             page_items.append(pi)
             if done:
                 t = xlys.parse_time(when) if when else None
-                done_map[it["id"]] = t.strftime("%H:%M") if t else "朝夕里已勾"
+                done_map[it["id"]] = t.strftime("%H:%M") if t else "朝夕里已删掉" if it.get("src_gone") else "朝夕里已勾"
                 if t and t.date() == today:
                     done_today.append(it["id"])
         elif b == "read":
@@ -314,9 +323,9 @@ def build_view() -> dict:
          "mismatches": mismatches, "today_chaoxi": tl, "chaoxi_today_ok": chaoxi_day_ok,
          "refresh": refresh_status(), "automation": bool(cfg.get("automation_id")),
          "automation_minutes": cfg.get("automation_minutes", 15), "ledger_updated": led.get("updated"),
-         "chaoxi_qa": bool(cfg.get("chaoxi_args"))}
+         "chaoxi_on": chaoxi_on(cfg), "work_name": xlys.dom_name("实习", cfg), "chaoxi_qa": bool(cfg.get("chaoxi_args"))}
     S = {"order": st.get("order"), "dropped": {k: v["cond"] for k, v in st["dropped"].items()},
-         "sched": {k: {"label": v["label"], "date": v.get("date"), "time": v.get("time"), "duration": v.get("duration")}
+         "sched": {k: {"label": day_label(v.get("date"), today) + (f" {v['time']}" if v.get("time") and v.get("date") else ""), "date": v.get("date"), "time": v.get("time"), "duration": v.get("duration")}
                    for k, v in st["sched"].items()},
          "done": done_map, "doneToday": done_today, "skip": {k: v["why"] for k, v in st["skip"].items()},
          "dues": dict(st["dues"]), "mmDone": {k: 1 for k in st["mm_ack"]}, "misses": misses,
@@ -329,9 +338,18 @@ class ChaoxiError(Exception):
     pass
 
 
-def chaoxi_run(mode: str, payload: dict, cfg: dict | None = None) -> dict:
+class ChaoxiGone(ChaoxiError):
+    """朝夕里已经没有这一条了。"""
+
+
+def chaoxi_on(cfg: dict) -> bool:
+    """装了朝夕、也没关掉。没有朝夕时，完成、改期、撤销都只记在本机，到点由菜单栏应用提醒。"""
+    return bool(cfg["sources"].get("chaoxi"))
+
+
+def chaoxi_run(mode: str, payload: dict, cfg: dict | None = None, dry: bool = False) -> dict:
     cfg = cfg or xlys.load_config()
-    cmd = [cfg["chaoxi_bin"], mode, *cfg.get("chaoxi_args", [])]
+    cmd = [cfg["chaoxi_bin"], mode, *(["--dry-run"] if dry else []), *cfg.get("chaoxi_args", [])]
     try:
         p = subprocess.run(cmd, input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, timeout=60)
     except Exception as e:  # noqa: BLE001
@@ -350,33 +368,33 @@ def chaoxi_query(frm: str, to: str, cfg: dict | None = None) -> dict:
     return r
 
 
-def chaoxi_locate(link: dict, cfg: dict) -> dict | None:
-    """用最新的 --query 找到对应条目，拿当前 revision / occurrence_id。"""
-    today = xlys.now().date()
-    frm = link.get("date") or today.isoformat()
-    try:
-        d0 = min(dt.date.fromisoformat(frm), today)
-    except ValueError:
-        d0 = today
-    q = chaoxi_query(d0.isoformat(), (d0 + dt.timedelta(days=30)).isoformat(), cfg)
-    tgt = link["target"]
-    for c in q.get("checklist", []):
-        if c.get("id") == tgt.get("item_id") or (tgt.get("capture_request_id") and c.get("capture_request_id") == tgt["capture_request_id"]):
-            return {"revision": c.get("revision"), "item_id": c["id"], "completed": c.get("completed"), "repeat": "none"}
-    for d in q.get("days", []):
-        for s in d.get("schedule", []):
-            if s.get("id") == tgt.get("item_id") or (tgt.get("capture_request_id") and s.get("capture_request_id") == tgt["capture_request_id"]):
-                return {"revision": s.get("revision"), "item_id": s["id"], "occurrence_id": s.get("occurrence_id"),
-                        "completed": s.get("completed"), "repeat": s.get("repeat_rule"), "date": d["date"],
-                        "time": s.get("time"), "duration": s.get("duration_minutes")}
-    return None
+def chaoxi_peek(target: dict, cfg: dict | None = None) -> dict | None:
+    """按编号看朝夕里这一条现在的样子：哪天、几点、勾没勾、revision。已经没有了返回 None。
+
+    用 --change --dry-run：只预演、不保存。--query 一次最多查 31 天，排得更远的查不到。"""
+    r = chaoxi_run("--change", {"request_id": rid("xlys-peek"), "op": "complete", "target": target, "source": "cli"}, cfg, dry=True)
+    v = r.get("before") or r.get("current")
+    if not isinstance(v, dict) or not v.get("id"):
+        if r.get("status") == "not_found":
+            return None
+        raise ChaoxiError(f"没能在朝夕里核对这一条：{r.get('error') or r.get('status')}")
+    out = {"item_id": v["id"], "revision": v.get("revision"), "repeat": v.get("repeat_rule") or "none", "date": None, "time": None,
+           "duration": v.get("duration_minutes") or 0, "tentative": bool(v.get("tentative")), "readonly": bool(v.get("feishu_readonly"))}
+    if v.get("type") == "checklist":
+        return {**out, "checklist": True, "completed": bool(v.get("checklist_completed"))}
+    if out["repeat"] != "none":
+        return {**out, "date": v.get("date"), "time": v.get("time"), "completed": None}
+    # 一次性的事：编号和勾都记在原来那天；“只改这一次”挪到的时间另记在 postponed
+    date, _, time = ((v.get("postponed") or {}).get(v.get("date")) or "").partition(" ")
+    return {**out, "date": date or v.get("date"), "time": time or v.get("time"), "occurrence_id": f"{v['id']}:{v.get('date')}",
+            "completed": v.get("date") in (v.get("completed_days") or [])}
 
 
 def chaoxi_change(op: str, link: dict, extra: dict | None = None, cfg: dict | None = None) -> dict:
     cfg = cfg or xlys.load_config()
-    loc = chaoxi_locate(link, cfg)
+    loc = chaoxi_peek(link["target"], cfg)
     if not loc:
-        raise ChaoxiError("朝夕里找不到这一条（可能已被删除或改过）。本地没有改动。")
+        raise ChaoxiGone("朝夕里已经没有这一条了（可能被删掉）。本地没有改动。")
     if op == "complete" and loc.get("completed") or op == "reopen" and loc.get("completed") is False:
         return {"skipped": True, "loc": loc, "receipt": {}, "payload": {}}
     target = dict(link["target"])
@@ -389,6 +407,9 @@ def chaoxi_change(op: str, link: dict, extra: dict | None = None, cfg: dict | No
     payload.update(extra or {})
     r = chaoxi_run("--change", payload, cfg)
     check_receipt(r, "change")
+    want = ((extra or {}).get("fields") or {}).get("date")
+    if r.get("status") == "no_change" and want and want != loc.get("date"):
+        raise ChaoxiError("这条在朝夕里被单独改过时间，请在朝夕里改。本地没有改动。")
     return {"receipt": r, "payload": payload, "loc": loc}
 
 
@@ -440,6 +461,7 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
         it = items.get(iid) if iid else None
         if action not in ("add", "mm_ack", "pause", "order") and it is None:
             raise ActionError(f"找不到这件挂念：{iid}")
+        cx_link = chaoxi_link(it, st) if it and chaoxi_on(cfg) else None
         at = xlys.iso()
         today = xlys.now().date()
         inverse: list = []
@@ -447,19 +469,18 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
         extra_resp = {}
 
         if action == "done":
-            link = chaoxi_link(it, st)
+            link = cx_link
             st["done"][iid] = {"at": at}
             st["dropped"].pop(iid, None)
             label = f"完成了：{it['title'][:16]}"
             if link:
-                r = chaoxi_change("complete", link, cfg=cfg)
-                st["done"][iid]["chaoxi"] = True
-                if not r.get("skipped"):
-                    inverse.append({"op": "reopen", "link": link})
-                    log(st, "complete", r)
-                label += " · 朝夕里也勾了"
+                if _tick(link, inverse, st, cfg):
+                    st["done"][iid]["chaoxi"] = True
+                    label += " · 朝夕里也勾了"
+                else:
+                    label += " · 朝夕里已经没有这条"
         elif action == "reopen":
-            link = chaoxi_link(it, st)
+            link = cx_link
             was = st["done"].pop(iid, None)
             was_auto = st["auto"].pop(iid, None)
             if was_auto:   # 撤回自动了结：以后任何一轮都不再自动了结这一条
@@ -468,15 +489,12 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
                 st["reopened"][iid] = at
             label = "已重新打开，回到列表里"
             if link:
-                r = chaoxi_change("reopen", link, cfg=cfg)
-                if not r.get("skipped"):
-                    inverse.append({"op": "complete", "link": link})
-                    log(st, "reopen", r)
-                    label += " · 朝夕里也取消了勾"
+                label += _untick(link, inverse, st, cfg)
         elif action == "skip":
             why = payload.get("why")
             if why not in ("跟我没关系", "不用做了", "别人做了"):
                 raise ActionError("不用做的原因只能是：跟我没关系 / 不用做了 / 别人做了")
+            link = cx_link
             st["skip"][iid] = {"why": why, "at": at}
             st["dropped"].pop(iid, None)
             if why == "跟我没关系" and it.get("source") != "manual":
@@ -484,10 +502,17 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
                 label = f"已记下：跟你没关系。以后「{SRC_SHORT.get(it['source'])}」里同一处来的同类事会先折叠，并写明理由"
             else:
                 label = f"已记为“{why}”——不算完成"
+            if link and _tick(link, inverse, st, cfg):   # 不勾掉的话，朝夕到点还会提醒
+                st["skip"][iid]["chaoxi"] = True
+                label += " · 朝夕里也勾掉了，不再提醒"
         elif action == "unskip":
-            st["skip"].pop(iid, None)
+            was = st["skip"].pop(iid, None)
             st["rules"] = [r for r in st["rules"] if r.get("from") != iid]
             label = "已放回列表"
+            link = cx_link
+            if link and (was or {}).get("chaoxi"):
+                st["reopened"][iid] = at
+                label += _untick(link, inverse, st, cfg)
         elif action == "drop":
             cond = (payload.get("cond") or "").strip()
             if not cond:
@@ -517,18 +542,27 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
                 dt.date.fromisoformat(date)
             old = st["sched"].get(iid)
             lbl = day_label(date, today) + (f" {time}" if time and date else "")
-            if native_schedule(it, st):
+            native = native_schedule(it, st)
+            here = cx_link if native or (old or {}).get("request_id") else None
+            if here and not chaoxi_peek(here["target"], cfg):   # 他在朝夕里删掉了那条：当没排过，重新排一条
+                native, old = False, None
+            if not chaoxi_on(cfg):
+                if not date:
+                    raise ActionError("改期要选一天")
+                st["sched"][iid] = {"date": date, "time": time, "duration": dur, "label": lbl, "at": at}
+                label = f"已改到 {lbl}"
+            elif native:
                 # 朝夕里原有的日程：改它自己的日期。没给时刻就沿用原来的时刻和时长；撤销时原样改回去
                 if not date:
                     raise ActionError("朝夕里的日程只能改到某一天")
                 cxid = it["chaoxi"]["item_id"]
-                link = {"target": {"item_id": cxid}, "date": (old or {}).get("date") or it["chaoxi"].get("date")}
+                link = {"target": {"item_id": cxid}}
                 fields = {"date": date}
                 if time:
                     fields["time"] = time
                 r = chaoxi_change("update", link, {"fields": fields}, cfg=cfg)
                 loc = r["loc"]
-                inverse.append({"op": "update", "link": {"target": link["target"], "date": date},
+                inverse.append({"op": "update", "link": link,
                                 "extra": {"fields": {"date": loc.get("date"), "time": loc.get("time"),
                                                      "duration_minutes": loc.get("duration") or 0}}})
                 time = time or loc.get("time")
@@ -540,10 +574,10 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
                 log(st, "update", r)
             elif old and old.get("request_id"):
                 fields = {"date": date, "time": time if date else None, "duration_minutes": dur if (date and time) else 0}
-                link = {"target": {"capture_request_id": old["request_id"]}, "date": old.get("date")}
+                link = {"target": {"capture_request_id": old["request_id"]}}
                 r = chaoxi_change("update", link, {"fields": fields}, cfg=cfg)
                 loc = r["loc"]
-                inverse.append({"op": "update", "link": {"target": link["target"], "date": date},
+                inverse.append({"op": "update", "link": link,
                                 "extra": {"fields": {"date": loc.get("date"), "time": loc.get("time"),
                                                      "duration_minutes": loc.get("duration") or 0}}})
                 st["sched"][iid] = {**old, "date": date, "time": time, "duration": dur, "label": lbl, "at": at}
@@ -560,10 +594,10 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
                 check_receipt(r, "capture")
                 st["sched"][iid] = {"date": date, "time": time, "duration": dur, "label": lbl, "request_id": cp["request_id"],
                                     "at": at, "receipt_status": r.get("status")}
-                inverse.append({"op": "delete", "link": {"target": {"capture_request_id": cp["request_id"]}, "date": date}})
+                inverse.append({"op": "delete", "link": {"target": {"capture_request_id": cp["request_id"]}}})
                 label = f"已排进朝夕：{lbl}（回执 {r.get('status')} · saved）"
                 log(st, "capture", {"receipt": r, "payload": cp})
-            extra_resp["chaoxi_written"] = True
+            extra_resp["chaoxi_written"] = chaoxi_on(cfg)
         elif action == "accept":
             st["accepted"][iid] = at
             st["rejected"].pop(iid, None)
@@ -614,9 +648,9 @@ def apply_action(iid: str | None, action: str, payload: dict | None) -> dict:
             done_ops = []
             try:
                 for x in p["items"]:
-                    r = chaoxi_change("pause_range", {"target": {"item_id": x["item_id"]}, "date": p["from"]},
+                    r = chaoxi_change("pause_range", {"target": {"item_id": x["item_id"]}},
                                       {"from": p["from"], "to": p["to"]}, cfg=cfg)
-                    done_ops.append({"op": "resume", "link": {"target": {"item_id": x["item_id"]}, "date": p["from"]},
+                    done_ops.append({"op": "resume", "link": {"target": {"item_id": x["item_id"]}},
                                      "extra": {"from": p["from"], "to": p["to"]}})
                     log(st, "pause_range", r)
             except ChaoxiError:
@@ -655,6 +689,30 @@ def squash_undo(n: int, label: str) -> None:
         save_undo(u)
 
 
+def _tick(link: dict, inverse: list, st: dict, cfg: dict) -> bool:
+    """在朝夕里勾上对应的那条，并记好怎么撤回。朝夕里已经没有这条时返回 False，不挡本地的动作。"""
+    try:
+        r = chaoxi_change("complete", link, cfg=cfg)
+    except ChaoxiGone:
+        return False
+    if not r.get("skipped"):
+        inverse.append({"op": "reopen", "link": link})
+        log(st, "complete", r)
+    return True
+
+
+def _untick(link: dict, inverse: list, st: dict, cfg: dict) -> str:
+    try:
+        r = chaoxi_change("reopen", link, cfg=cfg)
+    except ChaoxiGone:
+        return " · 朝夕里已经没有这条"
+    if r.get("skipped"):
+        return ""
+    inverse.append({"op": "complete", "link": link})
+    log(st, "reopen", r)
+    return " · 朝夕里也取消了勾"
+
+
 def log(st: dict, op: str, r: dict) -> None:
     st["chaoxi_log"] = (st.get("chaoxi_log") or [])[-199:] + [{
         "at": xlys.iso(), "op": op, "request_id": (r.get("payload") or {}).get("request_id"),
@@ -663,10 +721,10 @@ def log(st: dict, op: str, r: dict) -> None:
 
 def run_inverse(ops: list, cfg: dict) -> None:
     for op in reversed(ops):
-        if op["op"] == "delete":
-            chaoxi_change("delete", op["link"], cfg=cfg)
-        else:
+        try:
             chaoxi_change(op["op"], op["link"], op.get("extra"), cfg=cfg)
+        except ChaoxiGone:
+            continue   # 他后来在朝夕里删掉了这条：没有要撤回的，不能挡住更早的撤销
 
 
 def rollback(ops: list, cfg: dict) -> None:
@@ -683,16 +741,19 @@ def undo() -> dict:
             raise ActionError("没有可以撤销的操作")
         last = u[-1]
         cfg = xlys.load_config()
-        if last.get("inverse"):
-            run_inverse(last["inverse"], cfg)  # 失败抛错，本地状态不动
+        back_ops = last.get("inverse") if chaoxi_on(cfg) else None
+        if back_ops:
+            run_inverse(back_ops, cfg)  # 失败抛错，本地状态不动
         u.pop()
-        restored = last["state"]
-        # 撤销完成已在朝夕取消勾选；刷新回来前，不能再用之前查到的勾选。
-        for op in last.get("inverse") or []:
-            if op["op"] == "reopen":
-                for iid in restored["sched"]:
-                    if chaoxi_link({"id": iid}, restored) == op["link"]:
-                        restored["reopened"][iid] = xlys.iso()
+        restored = {**blank_state(), **last["state"]}
+        # 朝夕里刚撤回；刷新回来前，不能再用撤回之前查到的时间和勾选。
+        back = {tuple(op["link"]["target"].values()): op["op"] for op in back_ops or []}
+        for iid, it in all_items(load_ledger(), restored).items() if back else ():
+            op = back.get(tuple((chaoxi_link(it, restored) or {"target": {}})["target"].values()))
+            if op and iid in restored["sched"]:
+                restored["sched"][iid] = {**restored["sched"][iid], "at": xlys.iso()}
+            if op in ("reopen", "update"):
+                restored["reopened"][iid] = xlys.iso()
         if last.get("auto_settle"):   # 撤销的是一轮自动了结：这些条目记进“别再自动了结”
             restored = copy.deepcopy(restored)
             restored.setdefault("kept", {})
@@ -700,9 +761,9 @@ def undo() -> dict:
                 restored["kept"][i] = {"at": xlys.iso(), "evidence": "撤销了自动了结"}
         save_state(restored)
         save_undo(u)
-    if last.get("inverse"):
+    if back_ops:
         start_refresh(only="chaoxi")
-    return {"ok": True, "label": "已撤销：" + (last.get("label") or "") + (" · 朝夕里也撤回了" if last.get("inverse") else ""),
+    return {"ok": True, "label": "已撤销：" + (last.get("label") or "") + (" · 朝夕里也撤回了" if back_ops else ""),
             **build_view()}
 
 
@@ -838,13 +899,17 @@ def refresh_status() -> dict:
     return {k: v for k, v in _REFRESH.items()}
 
 
+LOCAL_SOURCES = ("chaoxi", "minutes", "files", "assistant")   # 几秒能读完、不用 AI 的来源
+
+
 def _run_refresh(only: str | None, settle_after: bool = False):
     env = dict(os.environ)
     out = []
     ok = True
     # 页面和菜单栏的“刷新”要几秒内回来：邮箱要先等「邮件」应用同步，只在每日扫描里读，这里跳过
-    for cmd in ([sys.executable, str(SCRIPTS / "collect.py"), "--only", only or "chaoxi,minutes,files,assistant"],
-                [sys.executable, str(SCRIPTS / "merge.py")]):
+    for cmd in ([sys.executable, str(SCRIPTS / "collect.py"), "--only", only or ",".join(LOCAL_SOURCES)],
+                [sys.executable, str(SCRIPTS / "merge.py"), "--keep-going"],
+                *([[sys.executable, str(SCRIPTS / "study.py"), "sync"]] if xlys.path("study.json").exists() else [])):
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
             out.append((p.stdout or "") + (p.stderr or ""))
@@ -858,14 +923,22 @@ def _run_refresh(only: str | None, settle_after: bool = False):
             out.append(settle.summary(settle.apply()))
         except Exception as e:  # noqa: BLE001
             out.append(f"自动了结没跑成：{e}")
-    _REFRESH.update(running=False, finished=xlys.iso(), ok=ok, out="\n".join(out)[-3000:])
+    with LOCK:
+        again = _REFRESH.pop("again", None)
+        if again is None:
+            _REFRESH.update(running=False, finished=xlys.iso(), ok=ok, out="\n".join(out)[-3000:])
+            return
+        _REFRESH.update(only=again[0], settling=True)
+    _run_refresh(again[0], True)
 
 
 def start_refresh(only: str | None = None, wechat: bool = False, settle_after: bool = False) -> dict:
     with LOCK:
         if not _REFRESH["running"]:
-            _REFRESH.update(running=True, started=xlys.iso(), finished=None, ok=None, out="", only=only)
+            _REFRESH.update(running=True, started=xlys.iso(), finished=None, ok=None, out="", only=only, settling=settle_after)
             threading.Thread(target=_run_refresh, args=(only, settle_after), daemon=True).start()
+        elif settle_after and not _REFRESH.get("settling"):   # 他点的时候正好在自动读（只读朝夕、不了结）：等它读完，照他点的完整跑一遍
+            _REFRESH["again"] = (only,)
     if wechat:
         cfg = xlys.load_config()
         aid = cfg.get("automation_id")
@@ -898,7 +971,10 @@ def maybe_auto_refresh() -> None:
     mins = cfg.get("auto_refresh_minutes") or 0
     if not mins or _REFRESH["running"]:
         return
-    rows = [r for r in xlys.read_jsonl(xlys.path("scanlog.jsonl")) if r.get("source") == "chaoxi"]
+    local = [s for s in LOCAL_SOURCES if cfg["sources"].get(s)]
+    if not local:
+        return
+    rows = [r for r in xlys.read_jsonl(xlys.path("scanlog.jsonl")) if r.get("source") == local[0]]
     last = xlys.parse_time(rows[-1]["finished"]) if rows else None
     if not last or (xlys.now() - last).total_seconds() > mins * 60:
         start_refresh()

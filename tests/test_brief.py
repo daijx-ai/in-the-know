@@ -21,7 +21,7 @@ ITEMS = [
     {"source": "wechat", "source_ref": "社团群·11/8 10:05·社长", "quote": "活动交 20 元", "title": "社团活动交钱", "type": "due",
      "dom": "个人", "due": "2026-11-09", "whose": "mine", "confidence": 0.9, "reason": "点名"},
 ]
-CONTRACT_TOP = {"ok", "generated", "scan_at", "stale_scan", "stale_note", "handover", "headline", "counts", "next", "groups"}
+CONTRACT_TOP = {"ok", "generated", "scan_at", "stale_scan", "stale_note", "rescan", "chaoxi", "setup", "study", "handover", "headline", "counts", "next", "groups"}
 CONTRACT_ITEM = {"id", "title", "dom", "when", "due", "overdue", "did", "you", "blocked", "artifact", "evidence", "actions", "dispatch", "scheduled"}
 CONTRACT_DISPATCH = {"status", "started", "finished", "result_path", "session", "error"}
 GROUP_KEYS = ["you", "say", "ai", "wait", "stale", "settled"]
@@ -154,6 +154,29 @@ class SettleTests(BriefEnv):
         self.assertNotIn("交手写作业", "\n".join(duty.render_text(d).split("已替你结掉")[0:1]))
         v = app.build_view()
         self.assertIn(self.ids["交手写作业"], v["S"]["done"])
+
+    def test_click_during_auto_refresh_still_runs_in_full(self):
+        """他点 ↻ 时后台正好在自动读朝夕：等它读完，再把他点的那一轮完整跑一遍（含自动了结）。"""
+        import threading, time
+        from unittest import mock
+        import settle
+        gate, seen = threading.Event(), []
+
+        def fake_run(cmd, **kw):
+            seen.append(cmd[-1]); gate.wait(5)
+            return mock.Mock(stdout="", stderr="", returncode=0)
+
+        with mock.patch.object(app.subprocess, "run", fake_run), mock.patch.object(settle, "apply", return_value=[]) as ap:
+            app.start_refresh(only="chaoxi")
+            app.start_refresh(settle_after=True)
+            app.start_refresh(settle_after=True)      # 连点不会排起队
+            gate.set()
+            for _ in range(200):
+                if not app.refresh_status()["running"]: break
+                time.sleep(0.02)
+        self.assertFalse(app.refresh_status()["running"])
+        self.assertEqual(ap.call_count, 1)
+        self.assertEqual([x for x in seen if x != "--keep-going"], ["chaoxi", ",".join(app.LOCAL_SOURCES)])
 
     def test_refresh_runs_settle(self):
         app._run_refresh("chaoxi")                       # 自动刷新（打开页面时）不替他了结

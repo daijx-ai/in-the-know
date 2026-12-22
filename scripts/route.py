@@ -1,7 +1,7 @@
 """心里有数 · 今天的路线。
 
 每天的 AI 扫描最后一步写 $DATA/route/YYYYMMDD.json；这里负责：
-  python3 scripts/route.py context     给 AI 看的输入：昨天的路线走得怎样、总账里还开着的事、朝夕里今天的固定点
+  python3 scripts/route.py context     给 AI 看的输入：昨天的路线走得怎样、总账里还开着的事、朝夕里今天的固定点和往后 30 天已定的事
   python3 scripts/route.py validate    校验今天那份路线的格式，不合格就列出原因
   python3 scripts/route.py show        打印文字版
   python3 scripts/route.py now         打印本机此刻的时间，写 generated 时照抄
@@ -308,9 +308,15 @@ def context() -> dict:
     prev = load(y) or {}
     walked = [{k: s.get(k) for k in ("title", "kind", "status", "answer", "item_ids", "link_error")}
               for s in _steps(prev, load_marks(y), items, led, st, _link_errors(prev, items, st))]
-    raw = app.latest_raw("chaoxi") or {}
+    try:
+        days = app.chaoxi_query(day.isoformat(), (day + dt.timedelta(days=30)).isoformat())["days"] if app.chaoxi_on(xlys.load_config()) else []
+    except app.ChaoxiError:
+        days = (app.latest_raw("chaoxi") or {}).get("days", [])   # 这次没读到：用最近一次读到的
     fixed = [{"time": s.get("time"), "title": s.get("title"), "repeat": s.get("repeat_rule"), "source": s.get("source")}
-             for d in raw.get("days", []) if d.get("date") == day.isoformat() for s in d.get("schedule", [])]
+             for d in days if d.get("date") == day.isoformat() for s in d.get("schedule", [])]
+    ahead = [{"date": d["date"], "time": s.get("time"), "title": s.get("title"), "minutes": s.get("duration_minutes"), "note": (s.get("note") or "")[:120]}
+             for d in days if d.get("date", "") > day.isoformat() for s in d.get("schedule", [])
+             if s.get("repeat_rule") == "none" and not s.get("completed")]
     answers = {k: v for k, v in st.get("skip", {}).items()}
     return {"today": day.isoformat(), "weekday": "一二三四五六日"[day.weekday()], "now": xlys.iso(now), "day_starts_at": f"{DAY_STARTS:02d}:00",
             "recording_note": "AI 摘要不能当作本人的原话或承诺。核对逐字稿的说话人、时间及本人是否明确答应；他人建议和未确认想法别写进 said。",
@@ -319,6 +325,7 @@ def context() -> dict:
             "long_running": long_running(),
             "long_running_note": "这些是没人天天催的大事。每一件都要在路线里有着落：今天能动就排成一站，排不进就写进 not_today，说清已经几天没动、离截止还有几天。",
             "chaoxi_today": fixed, "chaoxi_note": "朝夕里重复的作息（起床、睡觉等）是理想作息，不一定照着过，只当参考；一次性的会议和约是真的。",
+            "chaoxi_ahead": ahead, "chaoxi_ahead_note": "接下来 30 天朝夕里已经定下的事（考试、约、截止）。这里写着的日期、时刻和地点就是答案，不要再让他核对；只问这里没有的。",
             "advance_dir": str(xlys.path("advance", "x").parent), "route_file": str(path_for(day))}
 
 

@@ -9,7 +9,7 @@
 写到 state.json 的 auto：{成员 id: {kind, evidence, at, via, title, dom, due}}，bundle 落到每个成员上。
 app.is_done() 把 auto 当作完成，所以值班页、清单页、路线、事项卡动态都按“已完成”处理。
 撤销：对它 reopen（记进 state["kept"]，以后不再自动了结），或者 /api/undo 撤掉这一轮（同样记进 kept）。
-替他结掉的若是朝夕里的一次性日程，会在朝夕里一并勾上（_tick_chaoxi）；不发消息、不动 ledger.json。幂等：已经了结的不会再记一次。
+替他结掉的事在朝夕里有对应的一条（清单、一次性日程、排进去的），会在朝夕里一并勾上，撤销时一起取消；不发消息、不动 ledger.json。幂等：已经了结的不会再记一次。
 合并的一组只结证据覆盖到的成员（covered）；其余成员在值班页各自单列。
 
 用法：python3 scripts/settle.py --dry-run   只打印会了结哪些、各自证据，不写任何文件
@@ -173,8 +173,6 @@ def plan() -> list:
 def apply() -> list:
     with app.LOCK:
         rows = plan()
-        if not rows:
-            return []
         st = app.load_state()
         before = copy.deepcopy(st)
         at = xlys.iso()
@@ -184,33 +182,36 @@ def apply() -> list:
                 st["auto"][i] = {"kind": r["kind"], "evidence": r["evidence"], "at": at, "via": r["id"],
                                  "title": r["title"], "dom": r["dom"], "due": r["due"], "basis": r["basis"]}
                 ids.append(i)
-        u = app.load_undo()
-        u.append({"label": f"自动了结 {len(rows)} 件", "at": at, "state": before, "inverse": [], "auto_settle": ids})
+        inverse = _tick_chaoxi(st)
+        if not ids and st == before:
+            return []
+        if ids:
+            u = app.load_undo()
+            u.append({"label": f"自动了结 {len(rows)} 件", "at": at, "state": before, "inverse": inverse, "auto_settle": ids})
+            app.save_undo(u)
         app.save_state(st)
-        app.save_undo(u)
-    _tick_chaoxi(ids)
     return rows
 
 
-def _tick_chaoxi(ids: list) -> None:
-    """替他结掉的事，如果本来就是朝夕里的一条一次性日程，在朝夕里也勾上（不然心里有数结了，朝夕还在提醒）。
-    失败不影响本地了结，只记到 scanlog 备注里。"""
-    led, st = app.load_ledger(), app.load_state()
-    items = app.all_items(led, st)
+def _tick_chaoxi(st: dict) -> list:
+    """替他结掉的事在朝夕里有对应的一条，就在朝夕里也勾上（不然心里有数结了，朝夕还在提醒）。返回怎么撤回。
+    以前结掉但没勾成的，这次补勾。失败不影响本地了结，只记到 scanlog 备注里。"""
     cfg = xlys.load_config()
-    for i in ids:
-        it = items.get(i) or {}
-        cx = it.get("chaoxi") or {}
-        if cx.get("kind") != "schedule" or not cx.get("item_id"):
+    inverse = []
+    if not app.chaoxi_on(cfg):
+        return inverse
+    items = app.all_items(app.load_ledger(), st)
+    for i, rec in st["auto"].items():
+        it = items.get(i)
+        link = app.chaoxi_link(it, st) if it else None
+        if not link or "chaoxi" in rec:
             continue
         try:
-            app.chaoxi_change("complete", app.chaoxi_link(it, st), cfg=cfg)
-            st = app.load_state()
-            (st["auto"].get(i) or {})["chaoxi"] = True
-            app.save_state(st)
-        except Exception as e:  # noqa: BLE001
+            rec["chaoxi"] = app._tick(link, inverse, st, cfg)
+        except app.ChaoxiError as e:
             xlys.append_jsonl(xlys.path("scanlog.jsonl"), xlys.scanlog_row("chaoxi", xlys.iso(), "warn",
                               note=f"替你结掉的「{it.get('title', '')[:20]}」没能在朝夕里勾上：{e}"))
+    return inverse
 
 
 def summary(rows: list) -> str:

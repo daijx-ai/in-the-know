@@ -121,6 +121,12 @@ struct Brief: Decodable, Equatable {
     var generated: String?; var scanAt: String?
     var staleScan: Bool
     var staleNote: String?      // 简报或来源不完整时的说明，由服务端提供
+    var rescan: Bool            // 提示里让他点 ↻ 补跑每天的扫描；false 时 ↻ 只读一遍本机来源
+    var chaoxi: Bool            // 装了朝夕没有；没装时界面一个字都不提它
+    var sources: [String]?      // 已经接上的来源；nil = 旧服务没给
+    var setupPrompt: String?    // 交给 Claude Code 的那一句，照着接来源
+    var newGroups: [String]     // 微信里还没定怎么看的群
+    var studyLine: String?; var studyLeft: Int   // 考试排期：一句进度，今天还剩几块；没有考试时为 nil / 0
     var handover: String?; var headline: String?
     var counts: Counts
     var next: Item?
@@ -133,7 +139,14 @@ struct Brief: Decodable, Equatable {
             throw APIError.server(c.str(DynKey("error")) ?? "服务返回了错误")
         }
         generated = c.str(DynKey("generated")); scanAt = c.str(DynKey("scan_at"))
-        staleScan = c.bool(DynKey("stale_scan")); staleNote = c.str(DynKey("stale_note"))
+        staleScan = c.bool(DynKey("stale_scan")); staleNote = c.str(DynKey("stale_note")); rescan = c.bool(DynKey("rescan"))
+        chaoxi = ((try? c.decodeIfPresent(Bool.self, forKey: DynKey("chaoxi"))) ?? nil) ?? true
+        let setup = try? c.nestedContainer(keyedBy: DynKey.self, forKey: DynKey("setup"))
+        sources = (try? setup?.decodeIfPresent([String].self, forKey: DynKey("sources"))) ?? nil
+        setupPrompt = setup?.str(DynKey("prompt"))
+        newGroups = ((try? setup?.decodeIfPresent([String].self, forKey: DynKey("new_groups"))) ?? nil) ?? []
+        let study = try? c.nestedContainer(keyedBy: DynKey.self, forKey: DynKey("study"))
+        studyLine = study?.str(DynKey("line")); studyLeft = study?.int(DynKey("left")) ?? 0
         handover = c.str(DynKey("handover")); headline = c.str(DynKey("headline"))
         let raw = ((try? c.decodeIfPresent([Lossy<BriefGroup>].self, forKey: DynKey("groups"))) ?? nil)?.compactMap(\.value) ?? []
         // 六组顺序固定、始终都在；服务少给了就补空组。

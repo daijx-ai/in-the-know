@@ -138,16 +138,44 @@ struct BriefBody: View {
             var g = g; g.items.removeAll { $0.id == nextID }; return g
         }
         VStack(alignment: .leading, spacing: 14) {
+            if let s = brief.studyLine {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: "book.closed").font(.system(size: 11)).foregroundStyle(.tertiary)
+                    Text(s).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 6)
+            }
             if let n = brief.next { NextCard(store: store, item: n) }
-            if brief.next == nil && main.allSatisfy({ $0.items.isEmpty }) { AllClear(brief: brief) }
+            if brief.sources == [] && brief.allItems.isEmpty { ConnectCard(store: store) }
+            else if brief.next == nil && main.allSatisfy({ $0.items.isEmpty }) { AllClear(brief: brief) }
             ForEach(main.filter { !$0.items.isEmpty }) { g in
                 VStack(alignment: .leading, spacing: 2) {
                     SectionTitle(title: g.title, count: g.items.count)
                     ForEach(g.items) { ItemRow(store: store, item: $0, group: g.key) }
                 }
             }
-            QuietGroups(store: store, brief: brief)
+            if brief.sources != [] || !brief.allItems.isEmpty { QuietGroups(store: store, brief: brief) }
         }
+    }
+}
+
+/// 刚装好、什么都没接的时候：这里只有一件事可做。
+struct ConnectCard: View {
+    @ObservedObject var store: BriefStore
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 24, weight: .light)).foregroundStyle(Color.aiTint)
+            Text("先接上你的微信").font(.system(size: 13.5, weight: .medium))
+            Text("Claude Code 会一步步带你接好。之后它每天替你读一遍微信，把要你做的事列在这里。只读，不会替你发消息。")
+                .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Button("开始接入") { store.connect() }.buttonStyle(Pill(prominent: true))
+                Button("复制指令") { store.copyPrompt() }.buttonStyle(Pill()).help("粘贴到你平时用的 Claude Code 里，效果一样")
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity).padding(.horizontal, 18).padding(.vertical, 20)
     }
 }
 
@@ -423,7 +451,7 @@ struct RescheduleMenu: View {
         .fixedSize()
         .padding(.horizontal, 9).padding(.vertical, 4)
         .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.07)))
-        .help("排进朝夕的某一天，到时由朝夕提醒")
+        .help(store.brief?.chaoxi == false ? "改到哪一天；定了时刻的，到点前 30 分钟提醒" : "排进朝夕的某一天，到时由朝夕提醒")
     }
     private func go(_ when: String) { Task { await store.reschedule(item.id, when) } }
 }
@@ -433,7 +461,7 @@ struct DateComposer: View {
     let item: Item
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("排进朝夕哪一天").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+            Text(store.brief?.chaoxi == false ? "改到哪一天" : "排进朝夕哪一天").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
             DatePicker("", selection: $store.pickDate, in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
                 .datePickerStyle(.graphical).labelsHidden()
             HStack(spacing: 8) {
@@ -443,7 +471,7 @@ struct DateComposer: View {
                         .datePickerStyle(.stepperField).labelsHidden()
                 }
                 Spacer(minLength: 0)
-                Button("排进朝夕") { Task { await store.rescheduleToPicked(item.id) } }.buttonStyle(Pill(prominent: true))
+                Button(store.brief?.chaoxi == false ? "就这天" : "排进朝夕") { Task { await store.rescheduleToPicked(item.id) } }.buttonStyle(Pill(prominent: true))
                 Button("算了") { store.picking = nil }.buttonStyle(Pill())
             }
         }

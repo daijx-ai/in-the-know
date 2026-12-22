@@ -106,7 +106,7 @@ struct Toast: Equatable {
     // MARK: 动作
 
     static let actLabel = ["done": "已记为完成", "skip": "已记为不用做", "tomorrow": "已挪到明天",
-                           "reschedule": "已排进朝夕", "reopen": "已放回去", "settle_stale_all": "已全部标为不用做"]
+                           "reschedule": "已改期", "reopen": "已放回去", "settle_stale_all": "已全部标为不用做"]
 
     func act(_ id: String?, _ act: String, extra: [String: String] = [:]) async {
         guard !readOnly else { return }
@@ -171,8 +171,9 @@ struct Toast: Equatable {
         guard !readOnly, !refreshing else { await load(); return }
         refreshing = true; defer { refreshing = false }
         do {
-            // 每天的扫描断了：这次重扫顺带补跑它（微信只在那里读），跑完简报自己会更新
-            let r = try await api.startRefresh(scan: brief?.staleScan == true)
+            // 今天的扫描没跑成：这次重扫顺带补跑它（微信只在那里读），跑完简报自己会更新。
+            // 扫过了、只是微信有一部分读不到时，再扫一遍也读不到，不白跑。
+            let r = try await api.startRefresh(scan: brief?.rescan == true)
             if let w = r["wechat"] as? [String: Any] {
                 show(w["state"] as? String == "started"
                      ? Toast(text: "已开始补跑每天的扫描，大约 \(w["minutes"] as? Int ?? 15) 分钟后更新")
@@ -188,6 +189,42 @@ struct Toast: Equatable {
             }
             await load()
         } catch { fail(error) }
+    }
+
+    // MARK: 接来源
+
+    /// 打开终端，让 Claude Code 照 prompts/setup.md 带他接微信。指令同时放进剪贴板，想在别处粘贴也行。
+    func connect() {
+        guard let prompt = brief?.setupPrompt else { show(Toast(text: "服务还没连上，稍等再点", isError: true)); return }
+        copyPrompt(quiet: true)
+        let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let script = """
+        #!/bin/zsh -l
+        export PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin"
+        cd \(q(Env.dataDir.path)) || exit 1
+        clear
+        if ! command -v claude >/dev/null; then
+          print -r -- "这台电脑还没有装 Claude Code，心里有数靠它读微信。"
+          print -r -- "先到 https://claude.com/claude-code 装好并登录，再回到心里有数点一次「开始接入」。"
+          exit 1
+        fi
+        exec claude \(q(prompt)) --add-dir \(q(Env.projectDir))
+
+        """
+        let url = Env.dataDir.appendingPathComponent("接入.command")
+        do {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+            if NSWorkspace.shared.open(url) { show(Toast(text: "已打开终端，跟着它一步步来就行")) }
+            else { show(Toast(text: "终端没打开。指令已复制，粘贴到 Claude Code 里也一样", isError: true)) }
+        } catch { show(Toast(text: "没准备好：\(error.localizedDescription)", isError: true)) }
+    }
+
+    func copyPrompt(quiet: Bool = false) {
+        guard let prompt = brief?.setupPrompt else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(prompt, forType: .string)
+        if !quiet { show(Toast(text: "已复制，粘贴到 Claude Code 里发出去")) }
     }
 
     func open(_ path: String?) {

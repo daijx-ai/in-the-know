@@ -167,7 +167,7 @@ class ChaoxiNativeReschedule(Env):
                   "occurrence_id": "OLD1:" + day, "tentative": False, "feishu_readonly": False}
         cases = [
             [{"id": "OTHER", "occurrence_id": "OTHER:" + day}],
-            [{"date": "2026-11-09"}], [{"occurrence_id": "OLD1:2026-11-09"}],
+            [{"date": "2026-11-09"}], [{"occurrence_id": "OTHER:2026-11-10"}],
             [{"repeat_rule": "weekly"}], [{"repeat_rule": None}], [{"completed": "true"}],
             [{"completed": None}], [{"tentative": True}], [{"feishu_readonly": True}],
             [{"occurrence_id": None}], [{}, {"completed": False}], [], [{}],
@@ -178,10 +178,11 @@ class ChaoxiNativeReschedule(Env):
                 # 前一次明确完成，本轮证据不明时，不能沿用旧勾。
                 led = self.ledger()
                 led["links"]["cx:OLD1"] = {**target, "item_id": "OLD1"}
+                led["items"][iid]["src_done"] = False
                 xlys.write_json(self.data / "ledger.json", led)
                 q = {"ok": True, "days": [{"date": day, "schedule": [{**target, **c} for c in changes],
                      "skipped": [target] if changes == [{}] else []}]}
-                with patch("collect.run_json", return_value=q):
+                with patch("collect.run_json", return_value=q), patch("app.chaoxi_peek", side_effect=app.ChaoxiError("看不到")):
                     self.scan()
                 self.assertNotIn(iid, app.build_view()["S"]["done"])
                 self.assertIn("未核实", self.row(iid)["you"] or "")
@@ -223,16 +224,21 @@ class ChaoxiNativeReschedule(Env):
         self.assertNotIn(iid, self.state()["sched"])
         self.assertIsNotNone(self.row(iid))
 
-    def test_no_completion_beyond_query_range_or_after_failed_query(self):
+    def test_completion_beyond_query_range_is_looked_up_but_not_after_failed_query(self):
+        iid = self.moved()
+        self.scan()
+        self.assertTrue(self.row(iid)["overdue"])
+        self.tick()
+        os.environ["XLYS_NOW"] = "2026-11-20T10:00:00+08:00"
+        from unittest.mock import patch
+        import collect
+        with patch.object(collect, "_chaoxi_back", lambda cfg, today: today):   # 那天已经在这次查询的范围外
+            self.scan()
+        self.assertIsNone(self.row(iid), "查询范围外的，按编号单独核对")
+
+    def test_failed_query_leaves_completion_unverified(self):
         iid = self.moved()
         self.tick()
-        os.environ["XLYS_NOW"] = "2026-11-14T10:00:00+08:00"
-        self.scan()
-        self.assertIn("未核实", self.row(iid)["you"] or "")
-        os.environ["XLYS_NOW"] = "2026-11-11T11:00:00+08:00"
-        self.scan()
-        self.assertIsNone(self.row(iid))
-        os.environ["XLYS_NOW"] = "2026-11-11T12:00:00+08:00"
         os.environ["FAKE_CHAOXI_FAIL"] = "1"
         self.scan()
         self.assertIn("未核实", self.row(iid)["you"] or "")
@@ -260,7 +266,7 @@ class ChaoxiNativeReschedule(Env):
         self.assertTrue(app.is_done(it, st, led)[0])
         for changes in ({"item_id": "OLD2", "occurrence_id": "OLD2:2026-11-10"},
                         {"date": "2026-11-09", "occurrence_id": "OLD1:2026-11-09"},
-                        {"occurrence_id": "OLD1:2026-11-09"}, {"repeat_rule": "daily"}):
+                        {"occurrence_id": "OLD2:2026-11-10"}, {"repeat_rule": "daily"}):
             led["links"]["cx:OLD1"] = {**link, **changes}
             self.assertFalse(app.is_done(it, st, led)[0])
         st["kept"][iid] = {"at": self.NOW, "evidence": "撤销了自动了结"}

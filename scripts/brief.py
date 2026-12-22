@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
 import dispatch  # noqa: E402
 import duty  # noqa: E402
+import study  # noqa: E402
 import xlys  # noqa: E402
 
 GROUPS = [("you", "需要你动手"), ("say", "等你一句话"), ("ai", "AI 可以接着做"), ("wait", "在等别人"),
@@ -71,10 +72,14 @@ def sched_label(date: str | None, time: str | None, now: dt.datetime) -> str:
     return duty.when_label(duty.moment(date, time), time, now) if date else "朝夕清单"
 
 
-def scheduled_of(ids: list, st: dict, now: dt.datetime) -> dict | None:
-    """这件事在朝夕里排在哪天（state["sched"]，只认确实写进了朝夕的：有 request_id，或改的是朝夕原有日程）。bundle 只有一个成员会有。"""
+def scheduled_of(ids: list, st: dict, now: dt.datetime, items: dict) -> dict | None:
+    """这件事在朝夕里排在哪天，到时由朝夕提醒：从这里排进去的（state["sched"]），或者朝夕里原有、还没过那天的日程。
+    bundle 只有一个成员会有。"""
     for i in ids:
         sc = st["sched"].get(i) or {}
+        cx = (items.get(i) or {}).get("chaoxi") or {}
+        if not sc and i not in st["dues"] and (cx.get("date") or "") >= now.date().isoformat() and cx["date"] == items[i].get("due"):
+            sc = {**cx, "native": True}
         if sc.get("request_id") or sc.get("native"):
             return {"date": sc.get("date"), "time": sc.get("time") if sc.get("date") else None,
                     "label": sched_label(sc.get("date"), sc.get("time"), now)}
@@ -84,7 +89,8 @@ def scheduled_of(ids: list, st: dict, now: dt.datetime) -> dict | None:
 def native_checklist(ids: list, items: dict, st: dict) -> bool:
     """朝夕清单里原有的事（没有日期）：朝夕接口给它加了日期就撤不回清单，所以这里不给改期，请在朝夕里排。
     朝夕原有的日程（带日期）可以改期：直接改朝夕里那一条（app.native_schedule）。"""
-    return any((cx := (items.get(i) or {}).get("chaoxi") or {}).get("item_id") and cx.get("kind") != "schedule"
+    return app.chaoxi_on(xlys.load_config()) and any(
+               (cx := (items.get(i) or {}).get("chaoxi") or {}).get("item_id") and cx.get("kind") != "schedule"
                and not (st["sched"].get(i) or {}).get("request_id") for i in ids)
 
 
@@ -95,7 +101,7 @@ def _item(e: dict, key: str, now: dt.datetime, horizon: dt.datetime, disp: dict,
     at = xlys.parse_time(due)
     clock = e.get("clock")
     when = e.get("when") or "没定日期"
-    sch = scheduled_of(ids, st, now)
+    sch = scheduled_of(ids, st, now, items)
     if sch and sch["date"]:   # 排进朝夕的：时间以排的为准（bundle 里 AI 写的时刻也不盖它）
         clock = sch["time"]
         at = duty.moment(sch["date"], clock)
@@ -109,8 +115,9 @@ def _item(e: dict, key: str, now: dt.datetime, horizon: dt.datetime, disp: dict,
         acts.append("dispatch")
     if art:
         acts.append("open_artifact")
-    you = "请确认这件事是不是你的。" if e.get("claim") else e.get("schedule_note") or a.get("you") or e.get("work_next")
-    return {"id": e["id"], "title": e["title"], "dom": e.get("dom") or "个人", "when": when,
+    study_how = e.get("note") if items.get(e["id"], {}).get("source") == "study" else None
+    you = "请确认这件事是不是你的。" if e.get("claim") else e.get("schedule_note") or a.get("you") or e.get("work_next") or study_how
+    return {"id": e["id"], "title": e["title"], "dom": xlys.dom_name(e.get("dom"), xlys.load_config()), "when": when,
             "due": due, "overdue": duty.passed(at, clock, now), "did": a.get("did"), "you": you,
             "blocked": a.get("blocked"), "artifact": art, "evidence": None, "actions": acts, "dispatch": d, "scheduled": sch}
 
@@ -130,7 +137,7 @@ def _settled(st: dict, live: set, now: dt.datetime, disp: dict, notes: dict) -> 
         r = sorted(members, key=lambda x: x[1].get("at") or "")[-1][1]
         due = xlys.parse_time(r.get("due"))
         art = artifact_of((adv.get(via) or {}).get("artifact"))
-        rows.append({"id": via, "title": r.get("title") or via, "dom": r.get("dom") or "个人",
+        rows.append({"id": via, "title": r.get("title") or via, "dom": xlys.dom_name(r.get("dom"), xlys.load_config()),
                      "when": duty.when_label(due, due.strftime("%H:%M") if due and len(r["due"]) > 10 and due.strftime("%H:%M") != "23:59" else None, now) if due else "没定日期",
                      "due": r.get("due"), "overdue": False, "did": (adv.get(via) or {}).get("did"), "you": None, "blocked": None,
                      "artifact": art, "evidence": r.get("evidence"),
@@ -141,6 +148,15 @@ def _settled(st: dict, live: set, now: dt.datetime, disp: dict, notes: dict) -> 
     for x in rows:
         x.pop("_at")
     return rows, ids
+
+
+def _new_groups(cfg: dict) -> list:
+    """上次读微信时遇到的、还没定怎么看的群（扫描回执里的 new_groups）。后来定过的不再列。"""
+    if not cfg["sources"].get("wechat"):
+        return []
+    row = next((r for r in reversed(xlys.read_jsonl(xlys.path("scanlog.jsonl"))) if r.get("source") == "wechat" and not r.get("halted")), {})
+    known = {g for names in (cfg["wechat"].get("tiers") or {}).values() if isinstance(names, list) for g in names} | set(cfg["wechat"].get("skip_chats") or [])
+    return [g for g in row.get("new_groups") or [] if isinstance(g, str) and g not in known]
 
 
 def _raw(d: dict) -> tuple[dict, dict]:
@@ -187,13 +203,19 @@ def _raw(d: dict) -> tuple[dict, dict]:
     handover = duty.when_label(horizon, horizon.strftime("%H:%M"), now)
     parts = ([f"{counts['you']} 件要你动手"] if counts["you"] else []) + ([f"{counts['say']} 件等你一句话"] if counts["say"] else [])
     scope = "已收录的事项里" if d.get("stale_note") or d.get("gaps") else ""
+    cfg = xlys.load_config()
+    connected = [xlys.SOURCE_NAMES[s].split("（")[0] for s in xlys.SOURCES if cfg["sources"].get(s)]
     line = f"到{handover} 前，" + ("，".join(parts) if parts else scope + "没有必须由你处理的事") + "。"
+    if not connected and not any(counts.values()):
+        line = "还没接上任何来源，所以这里是空的。"
     later = [x for x in pool if x["due"] and xlys.parse_time(x["due"]) > horizon]
     if later:
         line += f"其中 {len(later)} 件是{duty.when_label(horizon, None, now)}到点的，要准备的话今天动手。"
     b = {"ok": True, "generated": xlys.iso(now), "scan_at": d.get("notes_at"),
          "stale_scan": bool(d.get("stale_note")), "stale_note": d.get("stale_note"),
-         "handover": handover, "headline": line, "counts": counts, "next": nxt,
+         "rescan": bool(d.get("rescan")), "chaoxi": app.chaoxi_on(cfg),
+         "setup": {"sources": connected, "new_groups": _new_groups(cfg), "prompt": f"打开 {xlys.SRC_DIR / 'prompts' / 'setup.md'}，照着它一步步帮我把心里有数接上微信。"},
+         "study": study.summary(st, led), "handover": handover, "headline": line, "counts": counts, "next": nxt,
          "groups": [{"key": k, "title": t, "items": groups[k]} for k, t in GROUPS]}
     return b, idmap
 
@@ -367,6 +389,8 @@ def _reschedule(iid: str, members: list, todo: list, items: dict, st: dict, body
         steps += [(m, "setdue", {"date": date}) for m in members if m in items]
     n = run_actions(steps)
     sc = app.load_state()["sched"].get(holder) or {}
+    if not sc.get("native") and not sc.get("request_id"):   # 没装朝夕：只记在这里
+        return n, f"已改到 {sched_label(date, time, xlys.now())}"
     if sc.get("native"):   # 改的是朝夕原有那条：没给时刻就沿用原来的
         return n, f"已改到 {sched_label(date, sc.get('time'), xlys.now())} · 朝夕里那条也改了"
     return n, f"已排进朝夕：{sched_label(date, time, xlys.now())}"

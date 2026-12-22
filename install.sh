@@ -1,7 +1,8 @@
 #!/bin/bash
-# 一键安装「朝夕」+「心里有数」，装好就是联动的：心里有数读朝夕的日程和清单，菜单栏里点完成会写回朝夕。
+# 安装「心里有数」，可以连「朝夕」一起装（装了就自动联动）。
 #
-#   curl -fsSL https://github.com/daijx-ai/in-the-know/releases/latest/download/install.sh | bash
+#   只装心里有数：curl -fsSL https://github.com/daijx-ai/in-the-know/releases/latest/download/install.sh | bash -s -- --only xlys
+#   两个都装：    去掉末尾的 -s -- --only xlys
 #
 # 可选参数（用 bash -s -- <参数> 传）：
 #   --ai / --no-ai   打开 / 不打开每天的 AI 扫描（需要 Claude Code）；不写时检测到 claude 会问你
@@ -110,6 +111,8 @@ if [ "$OPEN" = 1 ]; then
 fi
 
 # ---------------------------------------------------------------- 5. 每天的 AI 扫描（可选）
+# 只装心里有数的，由菜单栏里的「开始接入」一起打开：没接来源就先开扫描，扫了也是空的。
+[ "$ONLY" = "xlys" ] && [ "$AI" = "ask" ] && AI="no"
 if [ "$ONLY" != "chaoxi" ] && [ "$AI" != "no" ]; then
   has_claude=""
   for c in "$(command -v claude 2>/dev/null || true)" "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
@@ -135,5 +138,11 @@ fi
 echo
 say "装好了。"
 [ "$ONLY" = "xlys" ] || echo "· 朝夕：菜单栏图标 → 加日程和清单。想开机自动打开：朝夕「设置 → 其他」里打开「登录后打开朝夕」。"
-[ "$ONLY" = "chaoxi" ] || echo "· 心里有数：菜单栏里的数字 = 要你动手的事。它每 30 分钟读一次朝夕，过了点没勾的事会收进来；在这里点「完成」，朝夕那条会一起勾上。"
+if [ "$ONLY" = "xlys" ]; then
+  echo "· 点菜单栏里的心里有数 →「开始接入」，Claude Code 会一步步带你接上微信。"
+  echo "· 菜单栏里的数字 = 要你动手的事。"
+elif [ "$ONLY" != "chaoxi" ]; then
+  echo "· 心里有数：菜单栏里的数字 = 要你动手的事。它每 30 分钟读一次朝夕，过了点没勾的事会收进来；在这里点「完成」，朝夕那条会一起勾上。"
+  echo "· 要让它读微信：点心里有数 →「设置 → 来源 → 接入或调整来源…」。"
+fi
 echo "· 第一次打开时 macOS 会问能不能发通知，点允许。"

@@ -311,7 +311,7 @@ aside section{margin-bottom:30px}
     </main>
 
     <aside>
-      <section>
+      <section id="secTl">
         <div class="sh"><h2>今天 · 朝夕</h2><span class="sp"></span><span class="hint" id="tlHint">从朝夕读回</span></div>
         <div class="card"><ul class="tl" id="tl"></ul></div>
       </section>
@@ -437,6 +437,7 @@ function score(it){
 }
 const daysLeft = d => dayDiff(d);
 const dueOf = it => S.dues[it.id] || it.due;
+const domName = d => d==='实习' ? (D && D.work_name) || '工作' : d;
 const needsDue = it => it.type==='due' || /截止|日期/.test(it.dueNote||'') || !!it.due;
 function ordered(){
   const items = allItems().filter(i => !S.dropped[i.id] && !S.done[i.id] && !S.skip[i.id]);
@@ -480,7 +481,7 @@ function render(){
 $('#status').addEventListener('click', ()=>{ const c=$('#cover'); c.hidden=!c.hidden; $('#status').setAttribute('aria-expanded', !c.hidden); if(c.hidden){ openSrc=null; renderCover(); } });
 
 function renderFoot(){
-  $('#foot').innerHTML = `<span>本机服务 · 数据在这台电脑（~/Library/Application Support/心里有数）；开了手机页时只往你的 Cloudflare 传加密后的一份</span><span>只有你点按钮时才会写朝夕；不写飞书、不发微信</span>${D.chaoxi_qa?'<span class="gap" style="color:var(--due)">朝夕写入现在指向 QA 隔离目录</span>':''}`;
+  $('#foot').innerHTML = `<span>本机服务 · 数据在这台电脑（~/Library/Application Support/心里有数）；开了手机页时只往你的 Cloudflare 传加密后的一份</span><span>${D.chaoxi_on?'改朝夕只在三种情况：你点了按钮、有证据事情已办完、排今明两天的复习；':''}不写飞书、不发微信</span>${D.chaoxi_qa?'<span class="gap" style="color:var(--due)">朝夕写入现在指向 QA 隔离目录</span>':''}`;
 }
 function renderRefresh(){
   const r = D.refresh || {}, b = $('#refresh');
@@ -538,8 +539,7 @@ let pauseId = null;
 function openPause(id){
   const m = D.mismatches.find(x=>x.id===id); if(!m) return; pauseId = id;
   $('#pauseItem').textContent = m.title;
-  $('#pausePrev').textContent = `将调用：朝夕 --change（每项一次）\n` + m.pause.items.map(x=>JSON.stringify({op:'pause_range', target:{item_id:x.item_id}, from:m.pause.from, to:m.pause.to, if_match:'（写入前现查）'},null,1)).join('\n')
-    + `\n\n只暂停 ${m.pause.from} 到 ${m.pause.to}；之后照常。撤销会在朝夕里 resume。`;
+  $('#pausePrev').textContent = `朝夕里这 ${m.pause.items.length} 项从 ${m.pause.from} 暂停到 ${m.pause.to}，之后照常。点错了可以撤销。`;
   openDlg('#pauseScrim');
 }
 $('#pauseCancel').onclick = ()=>closeDlg();
@@ -587,7 +587,7 @@ function rowHTML(it, draggable, slot){
   const d = dueOf(it), dl = d ? daysLeft(d) : null;
   const sub = [
     `<span>${T.n}</span>`,
-    `<span class="dom">${esc(it.dom)}</span>`,
+    `<span class="dom">${esc(domName(it.dom))}</span>`,
     it.chg ? `<span class="chg">变更 ${esc(it.chg)}</span>` : '',
     d ? `<span class="${dl<=1?'hot':''}">${dl<0?esc(d.slice(5).replace('-','/'))+' 已过截止':dl===0?'今天截止':dl===1?'明天截止':esc(d.slice(5).replace('-','/'))+' 截止 · 还有 '+dl+' 天'}</span>` : '',
     it.dueNote && !(dl===0 && /^今天/.test(it.dueNote)) ? `<span>${esc(it.dueNote)}</span>` : '',
@@ -595,11 +595,11 @@ function rowHTML(it, draggable, slot){
     dn ? `<span>完成于 ${esc(dn)}</span>` : '',
     sk ? `<span>${esc(sk)}</span>` : ''
   ].join('');
-  const time = sc ? `<span class="time" title="已排进朝夕">${esc(sc.label)}</span>` : (slot && !dn ? `<span class="time sug" title="根据今天的空档建议">${slot}</span>` : '');
+  const time = sc ? `<span class="time" title="${D.chaoxi_on?'已排进朝夕':'你定的时间'}">${esc(sc.label)}</span>` : (slot && !dn ? `<span class="time sug" title="根据今天的空档建议">${slot}</span>` : '');
   const ops = sk ? `<button class="mini" data-act="unskip">其实要做</button>`
     : dn ? `<button class="mini" data-act="reopen">重新打开</button>`
     : dr ? `<button class="mini" data-act="undrop">拿回来</button>`
-    : `${needsDue(it)&&!d?`<button class="mini" data-act="setdue">补日期</button>`:''}<button class="mini" data-act="sched" data-slot="${slot||''}">${sc?'改时间':'排进朝夕'}</button><button class="mini" data-act="drop">放下</button><button class="mini" data-act="skipmenu">不用做</button>`;
+    : `${needsDue(it)&&!d?`<button class="mini" data-act="setdue">补日期</button>`:''}<button class="mini" data-act="sched" data-slot="${slot||''}">${sc?'改时间':D.chaoxi_on?'排进朝夕':'定时间'}</button><button class="mini" data-act="drop">放下</button><button class="mini" data-act="skipmenu">不用做</button>`;
   return `<li class="row ${dn?'done':''} ${sk?'skipped':''}" data-id="${esc(it.id)}" ${draggable?'draggable="true"':''} style="--c:var(${color})">
     <div class="rowmain">
       ${sk?`<span class="check skipmark" aria-hidden="true">–</span>`:`<button class="check" data-act="${dn?'reopen':'done'}" aria-label="${dn?'重新打开':'标为完成'}" title="${dn?'重新打开':'完成'}${it.chaoxi?'（朝夕里同步）':''}">✓</button>`}
@@ -647,7 +647,7 @@ function renderLists(){
   $('#restC').textContent = rest.length;
   $('#rest').innerHTML = DOMS.slice(1).map(d => {
     const g = rest.filter(i=>i.dom===d); if(!g.length) return '';
-    return `<div class="domh">${d}<span class="c">${g.length}</span></div><ul class="list">${g.map(i=>rowHTML(i,false)).join('')}</ul>`;
+    return `<div class="domh">${esc(domName(d))}<span class="c">${g.length}</span></div><ul class="list">${g.map(i=>rowHTML(i,false)).join('')}</ul>`;
   }).join('');
   const sk = allItems().filter(i=>S.skip[i.id]);
   $('#secSkip').hidden = !sk.length; $('#skipC').textContent = sk.length;
@@ -702,6 +702,7 @@ $('#next').addEventListener('drop', e => {
 
 function renderAside(){
   const now = nowHM();
+  $('#secTl').hidden = !D.chaoxi_on;
   const tl = D.today_chaoxi || [];
   let html='', placed=false;
   if(!D.chaoxi_today_ok) html = `<li style="display:block;color:var(--muted)">今天的朝夕日程还没读到（看顶部朝夕的状态）。</li>`;
@@ -726,7 +727,7 @@ let schId = null, schRid = null;
 function fillDays(){
   const t = TODAY(), names = ['今天','明天','后天'];
   $('#schDate').innerHTML = Array.from({length:7},(_,i)=>{ const d = addDays(t,i), w = WEEK[new Date(d+'T00:00:00').getDay()];
-    return `<option value="${d}">${names[i]||'周'+w} · ${d.slice(5).replace('-','/')}</option>`; }).join('') + `<option value="">不定日期（进朝夕清单）</option>`;
+    return `<option value="${d}">${names[i]||'周'+w} · ${d.slice(5).replace('-','/')}</option>`; }).join('') + (D.chaoxi_on ? `<option value="">不定日期（进朝夕清单）</option>` : '');
 }
 function stampNow(){ const d=new Date(); return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
 function openSched(id, slot){
@@ -736,7 +737,8 @@ function openSched(id, slot){
   else if(slot && /^\d\d:\d\d$/.test(slot)){ $('#schTime').value=slot; $('#schDate').value=TODAY(); $('#schNoTime').checked=false; }
   else { const f = freeSlots(); $('#schNoTime').checked=false; if(f.length){ $('#schDate').value=TODAY(); $('#schTime').value=f[0]; } else { $('#schDate').value=addDays(TODAY(),1); $('#schTime').value='18:00'; } }
   const it=allItems().find(i=>i.id===id); $('#schItem').textContent=it.t;
-  $('#schTitle').textContent = sc ? '改朝夕里的时间' : '排进朝夕';
+  $('#schTitle').textContent = !D.chaoxi_on ? '定时间' : sc ? '改朝夕里的时间' : '排进朝夕';
+  $('#schDur').closest('.field').hidden = !D.chaoxi_on;
   updPrev(); openDlg('#schScrim'); $('#schDate').focus();
 }
 function schVals(){ const date = $('#schDate').value || null, nt = $('#schNoTime').checked || !date; return {date, time: nt?null:$('#schTime').value, duration: nt?0:+$('#schDur').value}; }
@@ -744,20 +746,16 @@ function updPrev(){
   const it = allItems().find(i=>i.id===schId); if(!it) return;
   const v = schVals(); $('#schTime').disabled = !v.date || $('#schNoTime').checked;
   const sc = S.sched[schId];
-  let txt;
-  if(sc){ txt = `将调用：朝夕 --change（op=update，带 if_match）\n${JSON.stringify({fields:{date:v.date, time:v.time, duration_minutes:v.duration}},null,1)}\n\n朝夕返回冲突时不会改本地，会提示你去朝夕看。`; }
-  else {
-    const p = {request_id:schRid, title:it.t, source:'cli', repeat_rule:'none', note:it.capNote};
-    if(v.date){ p.date=v.date; if(v.time){ p.time=v.time; if(v.duration) p.duration_minutes=v.duration; } }
-    txt = `将调用：朝夕 --capture\n${JSON.stringify(p,null,1)}\n\n写入后核对回执 created + saved:true 才算排上。`;
-  }
-  $('#schPrev').textContent = txt;
-  $('#schOk').textContent = (sc ? '改朝夕里的时间' : '写入朝夕') + (D.chaoxi_qa ? '（QA 隔离）' : '');
+  const day = v.date ? `${+v.date.slice(5,7)}/${+v.date.slice(8)} 周${WEEK[new Date(v.date+'T00:00:00').getDay()]}` : '';
+  const when = !v.date ? '清单（不定日期）' : day + (v.time ? ' ' + v.time : '') + (v.duration ? `，${v.duration} 分钟` : '');
+  $('#schPrev').textContent = !D.chaoxi_on ? `改到 ${when}。${v.time ? '到点前 30 分钟菜单栏会提醒。' : ''}`
+    : sc ? `朝夕里那一条会改到 ${when}。` : `朝夕里会多一条：${when}。到时由朝夕提醒。`;
+  $('#schOk').textContent = (!D.chaoxi_on ? '就定这天' : sc ? '改朝夕里的时间' : '排进朝夕') + (D.chaoxi_qa ? '（QA 隔离）' : '');
 }
 ['#schDate','#schTime','#schDur','#schNoTime'].forEach(s=>$(s).addEventListener('input',updPrev));
 $('#schCancel').onclick = ()=>closeDlg();
 $('#schOk').onclick = async () => {
-  const v = schVals(), id = schId; $('#schOk').disabled = true; $('#schOk').textContent = '正在写入朝夕…';
+  const v = schVals(), id = schId; $('#schOk').disabled = true; $('#schOk').textContent = '正在保存…';
   const j = await act(id,'schedule',{...v, request_id: S.sched[id] ? undefined : schRid});
   $('#schOk').disabled = false;
   if(j) closeDlg(); else updPrev();
@@ -815,7 +813,7 @@ function showTypePick(q, hit, miss){
   let sel = /前|截止|考|交/.test(q)?'due': /等|回复/.test(q)?'wait': /要不要|是否|决定/.test(q)?'decide':'do';
   const dom = /实验|考|课|论文|助教|老师/.test(q)?'学校': /实习|上班|报销/.test(q)?'实习': /AI|Claude|Codex|agent/i.test(q)?'AI':'个人';
   div.innerHTML = `<div class="typepick" id="tp">${TYPE_ORDER.map(t=>`<button data-t="${t}" aria-pressed="${t===sel}"><span class="dot" style="background:var(${TYPES[t].c})"></span>${TYPES[t].n}</button>`).join('')}</div>
-    <div class="actions"><span style="flex:1;font-size:12px;color:var(--muted);align-self:center">领域：${dom}（猜的，之后可改）</span><button class="pill" id="capX">算了</button><button class="pill pri" id="capOk">入账</button></div>`;
+    <div class="actions"><span style="flex:1;font-size:12px;color:var(--muted);align-self:center">领域：${esc(domName(dom))}（猜的，之后可改）</span><button class="pill" id="capX">算了</button><button class="pill pri" id="capOk">入账</button></div>`;
   $('#capRes').appendChild(div);
   div.querySelector('#tp').onclick = e => { const b=e.target.closest('[data-t]'); if(!b) return; sel=b.dataset.t; div.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed', x===b)); };
   div.querySelector('#capX').onclick = closeDlg;

@@ -143,7 +143,7 @@ def read_jsonl(p: Path) -> list:
 # ---------------------------------------------------------------- config
 DEFAULT_CONFIG = {
     "port": 47817,
-    # 默认只接朝夕（装好就能用）；其余来源要在 $DATA/config.json 里自己打开并写好路径。
+    # 默认只接朝夕（装了就能用，没装自动跳过）；其余来源要在 $DATA/config.json 里自己打开并写好路径。
     "sources": {"chaoxi": True, "minutes": False, "files": False, "wechat": False, "mail": False, "assistant": False, "company": False, "chats": False, "xxt": False},
     "chat_providers": [],
     "chat_archives": {},
@@ -159,11 +159,13 @@ DEFAULT_CONFIG = {
     "file_recent_hours": 48,
     "whereabouts": None,  # 例：{"value": "学校", "since": "2026-11-07", "basis": "依据"}
     "routine_conflicts": {},  # 例：{"学校": ["上班打卡", "下班打卡"]}：人在学校时这些日程会被标成“对不上”
+    # “实习”这一格在界面上叫什么（总账里仍记作“实习”）。还在实习的可以改回“实习”。
+    "work_name": "工作",
     # 点名到你的称呼：引用里出现 @<称呼> 的事不会被折叠。
     "me_names": [],
     # 按关键词猜事项属于哪个领域：[[领域, 正则], ...]，从上往下第一个命中的算数，都不中算“个人”。
     "dom_hints": [["学校", "实验|考试|考|课|论文|作业|老师|助教|学号|班级|学生证"],
-                  ["实习", "实习|上班|报销|发票|周报"],
+                  ["实习", "实习|上班|报销|发票|周报|客户|合同"],
                   ["AI", "AI|Claude|Codex|agent|模型|GPT"],
                   ["学习", "视频|学习|课程|读书"]],
     # 长期大事清单（Markdown 表格：领域 | [标题](链接) | 状态 | 下一步），生成每日路线时参考。null = 不读。
@@ -186,10 +188,18 @@ DEFAULT_CONFIG = {
     "automation_id": None,
     "automation_minutes": 15,
     "auto_refresh_minutes": 30,
+    # 微信由每天的 AI 扫描来读，用的是你这台电脑上已经配好的微信读取工具。
+    #   tools：允许无人值守扫描使用的只读工具名，例如 ["mcp__wechat__list_chats", "mcp__wechat__read_messages"]
+    #   how：这个工具怎么用（怎么列群、怎么按时间翻页、有什么读不到），接入时由 AI 写好
+    #   tiers：每个群怎么看，见 prompts/setup.md
     "wechat": {
+        "tools": [],
+        "how": "",
         "first_scan_hours": 72,
         "school_first_scan_days": 7,
+        "school_groups": [],
         "self_notes": ["文件传输助手"],
+        "skip_chats": [],   # 不想让 AI 看的人和群
         "keywords": ["截止", "考试", "改为", "通知", "提交", "报名", "@所有人"],
         "tiers": {},
     },
@@ -237,10 +247,17 @@ def deep_merge(base: dict, over: dict) -> dict:
 def load_config() -> dict:
     cfg = deep_merge(DEFAULT_CONFIG, read_json(path("config.json")) or {})
     if not cfg.get("chaoxi_bin"):
-        cfg["chaoxi_bin"] = find_chaoxi() or "朝夕.app 没装（~/Applications 和 /Applications 都没找到）"
+        cfg["chaoxi_bin"] = find_chaoxi()
+        if not cfg["chaoxi_bin"]:   # 朝夕是可选的：没装就当没接入，不算读取失败
+            cfg["sources"] = {**cfg["sources"], "chaoxi": False}
     if not cfg.get("lark_cli"):
         cfg["lark_cli"] = find_tool("lark-cli") or "lark-cli"
     return cfg
+
+
+def dom_name(dom: str | None, cfg: dict) -> str:
+    """界面上怎么叫这个领域。"""
+    return str(cfg.get("work_name") or "工作") if dom == "实习" else dom or "个人"
 
 
 # ---------------------------------------------------------------- text
@@ -410,8 +427,10 @@ def due_conflicts(items: list) -> list:
     out = []
     for it in items:
         dues = {}
+        # 朝夕里同一条改过日期会留下几处引用，只算最近看到的那次
+        moved = max((r.get("seen") or "" for r in it.get("refs", []) if r.get("source") == "chaoxi"), default="")
         for r in it.get("refs", []):
-            if r.get("due"):
+            if r.get("due") and (r.get("source") != "chaoxi" or (r.get("seen") or "") == moved):
                 dues.setdefault(r["due"], []).append(r)
         if len(dues) > 1:
             ds = sorted(dues)

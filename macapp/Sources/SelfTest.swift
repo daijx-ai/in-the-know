@@ -58,8 +58,26 @@ enum SelfTest {
         check(n.isEmpty, "同一天不再发晨报")
         (n, _) = NoticePlanner.plan(brief: make(scan: iso(now.addingTimeInterval(-86400 * 2))), state: NoticeState(), now: now, prefs: prefs)
         check(n.isEmpty, "旧扫描不发晨报")
-        (n, _) = NoticePlanner.plan(brief: make(scan: today, stale: true), state: NoticeState(), now: now, prefs: prefs)
-        check(!n.contains { $0.kind == "morning" }, "stale_scan 不发晨报")
+        // 2026-12-12 起微信长期只能读到一部分，晨报因此停了十天：来源没读全也要照发
+        let at10 = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: now)!
+        (n, s) = NoticePlanner.plan(brief: make(scan: today, stale: true), state: NoticeState(), now: at10, prefs: prefs)
+        check(n.count == 1 && n[0].kind == "morning" && n[0].body == "今天 3 件需要你：下一件（有来源没读全，点开看）", "来源没读全也发晨报，并在同一条里注明")
+        (n, _) = NoticePlanner.plan(brief: make(scan: today, stale: true), state: s, now: at10.addingTimeInterval(3600), prefs: prefs)
+        check(n.isEmpty, "晨报里注明过，当天不再另发“可能不完整”")
+        (n, _) = NoticePlanner.plan(brief: make(scan: today, stale: true, need: 0), state: NoticeState(), now: at10, prefs: prefs)
+        check(n.count == 1 && n[0].kind == "stale", "扫出来 0 件但来源有缺口，照样提醒")
+        check(brief(#"{"ok":true,"stale_scan":true,"rescan":true,"groups":[]}"#)!.rescan && !make(scan: today, stale: true).rescan, "只有服务说要补跑时 ↻ 才跑整轮扫描")
+        // 早上读全了，傍晚离上次读微信满 12 小时变黄：不再当成没扫成另发一条
+        (n, s) = NoticePlanner.plan(brief: make(scan: today), state: NoticeState(), now: at10, prefs: prefs)
+        (n, _) = NoticePlanner.plan(brief: make(scan: today, stale: true), state: s, now: at10.addingTimeInterval(10 * 3600), prefs: prefs)
+        check(n.isEmpty, "早上读全了，傍晚变旧不再提醒")
+        (n, s) = NoticePlanner.plan(brief: make(scan: today, need: 0), state: NoticeState(), now: at10, prefs: prefs)
+        (n, _) = NoticePlanner.plan(brief: make(scan: today, stale: true, need: 0), state: s, now: at10.addingTimeInterval(10 * 3600), prefs: prefs)
+        check(n.isEmpty, "早上读全且没事，傍晚变旧也不提醒")
+        // 没装朝夕、刚装好
+        let fresh = brief(#"{"ok":true,"chaoxi":false,"setup":{"sources":[],"prompt":"打开它"},"groups":[]}"#)!
+        check(!fresh.chaoxi && fresh.sources == [] && fresh.setupPrompt == "打开它", "没接来源时能认出来，并带着接入那句话")
+        check(make(scan: today).chaoxi && make(scan: today).sources == nil, "旧服务没给这些字段时按装了朝夕、已接来源处理")
         // 扫描断了：9 点后一天一条，正文用服务端那句整话
         let cal = Calendar.current
         let at9 = cal.date(bySettingHour: 9, minute: 30, second: 0, of: now)!, at8 = cal.date(bySettingHour: 8, minute: 0, second: 0, of: now)!
@@ -101,6 +119,45 @@ enum SelfTest {
         check(sched?.label == "已排进朝夕：今天 20:00", "动作回执 label 解码")
         (n, _) = NoticePlanner.plan(brief: sched!, state: base, now: now, prefs: prefs)
         check(!n.contains { $0.id == "due-p1" } && (n.contains { $0.id == "due-p2" } == hasClock), "排进朝夕的不发快到点提醒，没排的照发")
+
+        // 从下载目录打开：先移到“应用程序”
+        check(Relocate.needed("/private/var/folders/x/AppTranslocation/9/d/心里有数.app", home: "/Users/a")
+              && Relocate.needed("/Users/a/Downloads/心里有数.app", home: "/Users/a")
+              && !Relocate.needed("/Users/a/Applications/心里有数.app", home: "/Users/a")
+              && !Relocate.needed("/Applications/心里有数.app", home: "/Users/a"), "从下载目录打开时要先移走，装好的不打扰")
+        do {
+            let fm = FileManager.default
+            let box = fm.temporaryDirectory.appendingPathComponent("xlys-move-\(UUID().uuidString)")
+            let src = box.appendingPathComponent("下载/心里有数.app"), dest = box.appendingPathComponent("应用程序/心里有数.app")
+            try fm.createDirectory(at: src.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try Data("新".utf8).write(to: src.appendingPathComponent("Contents/v"))
+            setxattr(src.path, "com.apple.quarantine", "0083;0;x;", 9, 0, 0)
+            try Relocate.install(src, to: dest)
+            let left = try fm.contentsOfDirectory(atPath: dest.deletingLastPathComponent().path)
+            check((try? String(contentsOf: dest.appendingPathComponent("Contents/v"), encoding: .utf8)) == "新"
+                  && getxattr(dest.path, "com.apple.quarantine", nil, 0, 0, 0) < 0 && left == ["心里有数.app"], "移过去后完整、不会再被拦、不留半份")
+            try? fm.removeItem(at: box)
+        } catch { check(false, "移到应用程序：\(error)") }
+
+        // 考试排期
+        let exam = { (left: Int) in brief(#"{"ok":true,"study":{"line":"今天复习 3 块","left":\#(left),"today":3,"cut":[]},"groups":[]}"#)! }
+        let at22 = Calendar.current.date(bySettingHour: 21, minute: 40, second: 0, of: now)!
+        check(exam(2).studyLine == "今天复习 3 块" && exam(2).studyLeft == 2 && make(scan: today).studyLine == nil, "复习进度解码，没有考试时为空")
+        (n, s) = NoticePlanner.plan(brief: exam(2), state: base, now: at22, prefs: prefs)
+        check(n.count == 1 && n[0].kind == "study" && n[0].body.hasPrefix("还有 2 块没点完成"), "晚上 9 点半后问一句复习做到哪了")
+        (n, _) = NoticePlanner.plan(brief: exam(2), state: s, now: at22.addingTimeInterval(1800), prefs: prefs)
+        check(n.isEmpty, "一晚只问一次")
+        (n, _) = NoticePlanner.plan(brief: exam(0), state: base, now: at22, prefs: prefs)
+        check(n.isEmpty, "今天的都做完了就不问")
+        (n, _) = NoticePlanner.plan(brief: exam(2), state: base, now: at10, prefs: prefs)
+        check(n.isEmpty, "白天不问")
+
+        // 没装朝夕：等他一句话的事定了时刻也要提醒
+        let alone = { (cx: Bool) in brief(#"{"ok":true,"chaoxi":\#(cx),"groups":[{"key":"say","items":[{"id":"s1","title":"回小李","due":"\#(soon)"}]}]}"#)! }
+        (n, _) = NoticePlanner.plan(brief: alone(false), state: base, now: now, prefs: prefs)
+        check(n.contains { $0.id == "due-s1" } == hasClock, "没装朝夕时，等一句话的事到点前也提醒")
+        (n, _) = NoticePlanner.plan(brief: alone(true), state: base, now: now, prefs: prefs)
+        check(n.isEmpty, "装了朝夕时照旧只提醒要动手的")
 
         (n, s) = NoticePlanner.plan(brief: make(scan: today, ai: [("d1", "running"), ("d2", "running"), ("d3", "idle")]), state: base, now: now, prefs: prefs)
         check(n.isEmpty && s.dispatch == ["d1": "running", "d2": "running"], "记下在跑的派单")

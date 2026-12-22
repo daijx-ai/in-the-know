@@ -42,7 +42,7 @@ class AiScanTests(Env):
         with open(ai_scan.plist_path(), "rb") as f:
             pl = plistlib.load(f)
         self.assertEqual(pl["Label"], ai_scan.LABEL)
-        self.assertEqual(pl["StartCalendarInterval"], {"Hour": 8, "Minute": 5})
+        self.assertEqual(pl["StartCalendarInterval"], [{"Hour": 8, "Minute": 5}])
         self.assertEqual(pl["ProgramArguments"][-1], "run")
         self.assertEqual(pl["EnvironmentVariables"]["XLYS_DATA_DIR"], str(self.data))
         self.assertEqual(self.cfg_file()["automation_id"], "launchd")
@@ -52,8 +52,31 @@ class AiScanTests(Env):
 
     def test_bad_time_rejected(self):
         self.write_config(claude_bin=str(self.claude))
-        with self.assertRaises(SystemExit):
-            ai_scan.enable("25:00")
+        for at in ("25:00", "07:30,", "早上"):
+            with self.assertRaises(SystemExit):
+                ai_scan.enable(at)
+        self.assertFalse(ai_scan.plist_path().exists())
+
+    def test_twice_a_day(self):
+        self.write_config(claude_bin=str(self.claude))
+        self.assertIn("07:30、18:30", ai_scan.enable("18:30，07:30"))
+        with open(ai_scan.plist_path(), "rb") as f:
+            self.assertEqual(plistlib.load(f)["StartCalendarInterval"], [{"Hour": 7, "Minute": 30}, {"Hour": 18, "Minute": 30}])
+        self.assertIn("每天：07:30、18:30", ai_scan.status())
+
+    def test_only_named_readonly_wechat_tools_pass(self):
+        good = ["mcp__wechat__list_chats", "mcp__wx__getMessages", "Bash(wxread history *)"]
+        bad = ["mcp__wechat__send_message", "mcp__wx__sendText", "mcp__wechat__mark_read", "mcp__wechat__*", "mcp__wechat",
+               "Bash(*)", "Bash(wxread *)", "Bash(wxread send *)", "Bash(python3 x *)", "Bash(wxread list; rm *)", "Bash", ""]
+        self.assertEqual([n for n in good + bad if ai_scan.readonly_tool(n)], good)
+        self.write_config(claude_bin=str(self.claude), wechat={"tools": good + bad[:1]})
+        self.assertEqual(ai_scan.run(), 0)
+        args = self.claude_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(args[args.index("--allowedTools") + 1:], [*ai_scan.TOOLS, *good])
+        self.assertIn("没放行（名字不像只读，或写法太宽）：mcp__wechat__send_message", ai_scan.status())
+        self.write_config(claude_bin=str(self.claude), wechat={"tools": good}, sources={"wechat": False})
+        self.assertEqual(ai_scan.run(), 0)
+        self.assertNotIn(good[0], self.claude_log.read_text(encoding="utf-8"), "微信没打开就不带它的工具")
 
     def test_run_uses_own_prompt_and_clears_lock(self):
         self.write_config(claude_bin=str(self.claude))
@@ -104,6 +127,7 @@ class PublicDefaultsTests(Env):
             t = (xlys.SRC_DIR / "prompts" / name).read_text(encoding="utf-8")
             self.assertNotIn("/Users/", t, name)
             self.assertIn("$DATA/prompts/", t, name)
+        self.assertNotIn("/Users/", (xlys.SRC_DIR / "prompts/setup.md").read_text(encoding="utf-8"))
 
     def test_mentions_from_config(self):
         self.write_config(me_names=["阿明"])

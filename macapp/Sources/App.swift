@@ -56,6 +56,7 @@ struct Main {
             }
             return
         }
+        if Relocate.askIfNeeded() { return }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
@@ -76,6 +77,10 @@ struct Main {
 
         settings.model.onServiceChange = { [weak self] in Task { await self?.store.load() } }
         settings.model.authText = { [weak self] in self?.notifier.authText ?? "" }
+        settings.model.sources = { [weak self] in self?.store.brief?.sources }
+        settings.model.newGroups = { [weak self] in self?.store.brief?.newGroups ?? [] }
+        settings.model.hasExams = { [weak self] in self?.store.brief?.studyLine != nil }
+        settings.model.connect = { [weak self] in self?.store.connect() }
 
         notifier.onOpen = { [weak self] in self?.showPopover() }
         notifier.start()

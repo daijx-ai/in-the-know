@@ -351,6 +351,7 @@ const rel = key => { const t = dkey(D.now); return key === t ? "今天" : key ==
 const vt = id => "c-" + String(id).replace(/[^A-Za-z0-9_-]/g, "_");
 const still = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 const inScope = e => sel.has(e.dom);
+const domName = d => d === "实习" ? (D && D.work_name) || "工作" : d;
 
 async function api(path, body) {
   const r = await fetch(path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
@@ -422,7 +423,7 @@ function tag(e, o = {}) {
   const style = hidden ? "visibility:hidden" : `view-transition-name:${vt(e.id)};view-transition-class:tag`;
   const ck = e.ghost ? `<span class="ck"></span>`
     : `<button class="ck" data-act="${e.done ? "reopen" : "done"}" data-ids='${esc(JSON.stringify(e.ids))}' aria-label="${e.done ? "重新打开" : "完成"}：${esc(e.title)}"></button>`;
-  const tm = o.noTime ? "" : `<div class="tm">${esc(timeText(e, o.withDay))}${o.noDom ? "" : `<small>${esc(e.dom)}</small>`}</div>`;
+  const tm = o.noTime ? "" : `<div class="tm">${esc(timeText(e, o.withDay))}${o.noDom ? "" : `<small>${esc(domName(e.dom))}</small>`}</div>`;
   const a = e.advance || {}, n = notes(e);
   return `<article class="${cls}${e.work_next ? " work-next" : ""}" style="${style}" data-open="${esc(e.id)}" tabindex="0">${ck}${tm}<div class="tt">${esc(e.title)}</div>
     ${n ? `<div class="tags">${n}</div>` : ""}${a.you ? `<div class="you"><b>${e.work_next ? "下一步" : "你只需"}${D.notes_label ? "（" + esc(D.notes_label.split(" ")[0]) + "备的）" : ""} </b>${esc(a.you.replace(/^你只[需要]要?/, ""))}</div>` : ""}${o.meta ? `<div class="meta">${esc(o.meta)}</div>` : ""}</article>`;
@@ -457,7 +458,7 @@ function lineHtml() {
   if (D.stale_note && sel.size === DOMS.length) return esc(D.line);
   if (sel.size === DOMS.length)
     return mine ? `到${hl} 前，只有这 <b>${mine}</b> 件需要你，<span class="rest">其他都不用想。</span>` : `到${hl} 前，没有必须由你处理的事。<span class="rest">线是平的。</span>`;
-  const names = DOMS.filter(d => sel.has(d)).join("、"), other = D.need.filter(e => !e.done && !inScope(e)).length;
+  const names = DOMS.filter(d => sel.has(d)).map(domName).join("、"), other = D.need.filter(e => !e.done && !inScope(e)).length;
   return `只看${names}：到${hl} 前${mine ? `有 <b>${mine}</b> 件需要你` : "没有需要你的事"}，<span class="rest">其他几间${other ? `还有 ${other} 件` : "不用管"}。</span>`;
 }
 /* ---------- 今天的路线：下一步 → 这一天 → 排不进的和在等的 ---------- */
@@ -571,7 +572,7 @@ function viewRooms() {
     const st = show.length ? `<div class="roomlist">${show.map(e => tag(e, {withDay: true, noDom: true, noTime: !e.at, light: !e.at})).join("")}</div>`
       : `<p class="empty" style="padding:0">这间是空的。</p>`;
     const claims = showClaims[r.dom] ? `<div class="claims"><span class="h">这几条我拿不准是不是你的。是就点开认领，不是就点“不用做”</span>${r.claims.map(e => tag(e, {noTime: true, light: true})).join("")}</div>` : "";
-    return `<div class="roomrow c-${r.color}" id="room-${r.color}"><div class="rh"><b><i></i>${esc(r.dom)}</b><div class="st ${r.now.length ? "busy" : ""}">${esc(r.status)}</div>
+    return `<div class="roomrow c-${r.color}" id="room-${r.color}"><div class="rh"><b><i></i>${esc(domName(r.dom))}</b><div class="st ${r.now.length ? "busy" : ""}">${esc(r.status)}</div>
       ${list.length > cap ? `<button class="more" data-more="${esc(r.dom)}">${showMore[r.dom] ? "收起" : `还有 ${list.length - cap} 件`}</button>` : ""}
       ${backlog.length ? `<button class="more" data-backlog="${esc(r.dom)}">${showBacklog[r.dom] ? "收起旧事" : `${backlog.length} 件旧事待核`}</button>` : ""}
       ${r.claims.length ? `<button class="more" data-claims="${esc(r.dom)}">${showClaims[r.dom] ? "收起拿不准的" : `${r.claims.length} 条拿不准`}</button>` : ""}</div>
@@ -605,7 +606,7 @@ function sheetHtml() {
       + (isRead ? `<button class="btn" data-act="skip" data-why="不用做了" data-ids="${ids}">不感兴趣</button>` : `<button class="btn" data-skip="${ids}">不用做…</button>`);
   return `<div class="sheet c-${COLOR[e.dom] || "self"}" style="view-transition-name:${vt(e.id)};view-transition-class:sheet" role="dialog" aria-label="${esc(e.title)}">
     <button class="x" data-close aria-label="收起">×</button>
-    <div class="tm ${e.overdue ? "over" : ""}">${esc(timeText(e, true))}<small>${esc(e.dom)}</small> ${notes(e)}</div>
+    <div class="tm ${e.overdue ? "over" : ""}">${esc(timeText(e, true))}<small>${esc(domName(e.dom))}</small> ${notes(e)}</div>
     <h2 class="${e.done ? "done" : ""}">${esc(e.title)}</h2>${dl ? `<dl>${dl}</dl>` : ""}
     ${draft ? `<pre>${esc(draft.text)}</pre>` : ""}
     ${D.notes_label && (a.you || a.did) ? `<div class="src" style="color:var(--hot)">上面是${esc(D.notes_label)}备的，里面说的“今天、明天”以那天为准。</div>` : ""}
@@ -624,7 +625,7 @@ function render(settle) {
   $("#top").innerHTML = `<h1 class="line">${lineHtml()}</h1><p class="stale">${warning}${stale ? '<button id="rescan">' + (scanning ? "正在读，要几分钟…" : "现在读一遍") + '</button>' : ""}</p>`;
   $("#seg").innerHTML = VIEWS.map(([k, n], i) => `<button data-view="${k}" aria-pressed="${view === k}" title="按 ${i + 1}">${n}<span class="n">${counts[k]}</span></button>`).join("");
   $("#chips").style.visibility = view === "today" ? "hidden" : "";
-  $("#chips").innerHTML = `<span class="lbl">只看</span>` + DOMS.map(d => `<button class="chip c-${COLOR[d]}" data-room="${d}" aria-pressed="${sel.has(d)}"><i></i>${d}</button>`).join("")
+  $("#chips").innerHTML = `<span class="lbl">只看</span>` + DOMS.map(d => `<button class="chip c-${COLOR[d]}" data-room="${d}" aria-pressed="${sel.has(d)}"><i></i>${esc(domName(d))}</button>`).join("")
     + `<button class="all" data-room="*" ${sel.size < DOMS.length ? "" : "disabled"}>全部</button>`;
   $("#app").innerHTML = view === "week" ? viewWeek() : view === "rooms" ? viewRooms() : view === "read" ? viewRead() : viewToday();
   $("#foot").innerHTML = `<span>简报生成时间 ${D.notes_at ? esc(D.notes_at.slice(0, 16).replace("T", " ")) : "未知"}</span>${D.gaps.map(g => `<span class="gap">${esc(g)}</span>`).join("")}

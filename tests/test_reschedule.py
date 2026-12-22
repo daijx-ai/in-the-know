@@ -103,16 +103,16 @@ class RescheduleTests(BriefEnv):
         self.assertEqual(self.cx()["items"], [], "撤销第一次改期：朝夕那条删掉")
         self.assertEqual(self.state()["sched"], {})
 
-    def test_cross_day_capture_uses_request_and_exact_date(self):
+    def test_cross_day_capture_follows_only_its_own_request(self):
         import collect
         iid = self.ids["教务处签字"]
         brief.act(iid, "reschedule", {"when": "tomorrow"})
         cx = self.cx()
         captured = cx["items"][0]
         captured["completed"] = True
-        for minute, date, request, done in [(0, "2026-11-09", captured["capture_request_id"], False),
-                                             (1, "2026-11-10", "xlys-other", False),
-                                             (2, "2026-11-10", captured["capture_request_id"], True)]:
+        for minute, date, request, done in [(1, "2026-11-10", "xlys-other", False),
+                                             (2, "2026-11-10", captured["capture_request_id"], True),
+                                             (3, "2026-11-09", captured["capture_request_id"], True)]:   # 挪了一天再勾，还是这件事
             os.environ["XLYS_NOW"] = f"2026-11-11T09:0{minute}:00+08:00"
             captured.update(date=date, capture_request_id=request)
             self.cx_state.write_text(json.dumps(cx))

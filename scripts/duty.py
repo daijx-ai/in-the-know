@@ -168,7 +168,9 @@ def _entries(led: dict, st: dict, notes: dict, now: dt.datetime) -> tuple[list, 
             continue
         sc = st["sched"].get(iid) or {}
         date = _date_of(it, st)
-        clock = sc.get("time") if sc.get("date") else (advance.get(iid) or {}).get("time") or clock_from(f"{it.get('due_note') or ''} {it.get('title') or ''}")
+        cx = it.get("chaoxi") or {}
+        clock = (sc.get("time") if sc.get("date") else (cx.get("time") if cx.get("date") == date else None)
+                 or (advance.get(iid) or {}).get("time") or clock_from(f"{it.get('due_note') or ''} {it.get('title') or ''}"))
         e = {"id": iid, "ids": [iid], "title": it["title"], "dom": it.get("dom") or "个人", "type": it["type"],
              "date": date, "clock": clock if date else None, "note": it.get("due_note") or "",
              "change": it.get("change"), "src": app.SRC_SHORT.get(it.get("source"), it.get("source") or ""),
@@ -245,6 +247,24 @@ def _pub(e: dict) -> dict:
     return out
 
 
+RESCAN = "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。"   # 提示里有这句，↻ 才会连 AI 扫描一起跑
+
+
+def wants_rescan(warning: str | None, sources: list, cfg: dict, now: dt.datetime) -> bool:
+    """↻ 这次要不要连每天的 AI 扫描一起跑：提示里叫他点了；微信上次彻底没读到（他多半刚修好）；
+    或者他只接了要靠 AI 读的来源，只重读本机来源等于什么都没读（一小时内刚扫过就不重复）。"""
+    if not cfg.get("automation_id"):
+        return False
+    wechat = next((s for s in sources if s["id"] == "wechat"), {})
+    if RESCAN in (warning or "") or (wechat.get("scan_failed") and not wechat.get("visible_at")):
+        return True
+    if any(cfg["sources"].get(s) for s in app.LOCAL_SOURCES) or not cfg["sources"].get("wechat"):
+        return False
+    last = max((t for r in xlys.read_jsonl(xlys.path("scanlog.jsonl")) if r.get("source") == "wechat"
+                and (t := xlys.recorded_time(r.get("finished"), now))), default=None)
+    return not last or now - last > dt.timedelta(hours=1)
+
+
 def stale_scan_note(gen: dt.datetime | None, now: dt.datetime, sources: list, automated: bool) -> str | None:
     """分别核对简报、微信和录音；只在有缺口时合并提示。"""
     wechat = next((s for s in sources if s["id"] == "wechat" and s["state"] in ("warn", "fail")), None)
@@ -268,9 +288,11 @@ def stale_scan_note(gen: dt.datetime | None, now: dt.datetime, sources: list, au
             head += f"微信仅部分可读，最新可见消息是 {visible.month}/{visible.day} {visible:%H:%M}，仍可能漏掉新安排。"
         else:
             head += wechat["note"] + "下面可能漏了新的事。"
+            if automated and wechat.get("scan_failed"):
+                head += "解决后点菜单栏里的 ↻ 重读。"
     if not automated or (wechat and not wechat["can_rescan"]) or (minutes and gen and gen.date() == now.date()):
         return head
-    why, do = "", "点菜单栏心里有数里的 ↻（重扫一次）补跑，大约 15 到 30 分钟。"
+    why, do = "", RESCAN
     mark = xlys.path("scan-running")   # 扫描第 0 步建、最后一步删；留了一小时以上 = 上一轮半路断了
     pre = xlys.read_json(xlys.path("scan-precheck.json")) or {}   # scripts/scan_needed.py 每次到点检查时写
     pre_at = xlys.recorded_time(pre.get("at"), now)
@@ -411,7 +433,8 @@ def build_duty(*, led: dict | None = None, st: dict | None = None) -> dict:
         notes_label = ("昨天" if (now.date() - gen.date()).days == 1 else f"{gen.month}/{gen.day}") + gen.strftime(" %H:%M")
 
     # 交接当天就到点的：不算“现在要你”，但要准备的话得今天动手，所以单独说出来
-    soon = [e for e in later if e["at"].date() == horizon.date()]
+    # （明天的复习块不用今天操心，到明天再摆出来）
+    soon = [e for e in later if e["at"].date() == horizon.date() and items.get(e["id"], {}).get("source") != "study"]
     n = sum(1 for e in need if not e["done"])
     n_soon = sum(1 for e in soon if not e["done"])
     hl = when_label(horizon, horizon.strftime("%H:%M"), now)
@@ -430,7 +453,8 @@ def build_duty(*, led: dict | None = None, st: dict | None = None) -> dict:
             "loose_total": sum(not e["done"] for e in loose), "claims_total": counts["claims_undated"],
             "counts": counts, "gaps": gaps, "scanned": last,
             "stale": stale, "notes_label": notes_label,
-            "sources": sources, "notes_at": xlys.iso(gen) if gen else None, "stale_note": warning, "undo": len(app.load_undo())}
+            "sources": sources, "notes_at": xlys.iso(gen) if gen else None, "stale_note": warning, "rescan": wants_rescan(warning, sources, cfg, now),
+            "work_name": xlys.dom_name("实习", cfg), "undo": len(app.load_undo())}
 
 
 # ---------------------------------------------------------------- 文字版

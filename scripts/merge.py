@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """候选 → 总账合并。稳定 ID、保留用户状态（state.json 不在这里改）、绝不删除。
 
-用法：python3 scripts/merge.py
+用法：python3 scripts/merge.py [--keep-going]
+有候选文件写坏时：别的文件照常入账，坏的那份不动并打印原因，退出码 1（写它的 AI 据此改好再跑）；
+--keep-going 给页面和菜单栏的刷新用，坏文件不算这次刷新失败。
 读取 candidates/ 里还没合并过的文件（按文件名时间顺序），写 ledger.json。
 候选文件格式见 prompts/extract.md；collect.py 产出的是 *-collect.json。
 """
 from __future__ import annotations
 
+import copy
 import re
 import sys
 from pathlib import Path
@@ -35,6 +38,8 @@ def clean(c: dict) -> dict:
     c = dict(c)
     if c.get("type") not in xlys.TYPES:
         c["type"] = "do"
+    if c.get("dom") in ("工作", xlys.load_config().get("work_name")):
+        c["dom"] = "实习"
     if c.get("dom") not in xlys.DOMS:
         c["dom"] = "个人"
     if c.get("whose") not in xlys.WHOSE:
@@ -53,11 +58,11 @@ def clean(c: dict) -> dict:
 
 def find_dup(c: dict, items: dict) -> dict | None:
     """跨来源同一件事：标题相似 + 日期不冲突（任一方没日期，或相差 ≤3 天）。"""
-    if c["source"] in ("chats", "company", "xxt"):
+    if c["source"] in ("chats", "company", "xxt", "study"):
         return None
     best, bs = None, 0.0
     for it in items.values():
-        if it["source"] in ("chats", "company", c["source"]) or it["type"].startswith("read_") != c["type"].startswith("read_"):
+        if it["source"] in ("chats", "company", "study", c["source"]) or it["type"].startswith("read_") != c["type"].startswith("read_"):
             continue
         s = xlys.similar(it["title"], c["title"])
         if s < 0.6:
@@ -185,7 +190,7 @@ def merge_candidate(led: dict, c: dict, stats: dict) -> str:
             if primary or not it.get("due") or c["due"] < it["due"]:
                 it["history"].append({"at": at, "field": "due", "old": it.get("due"), "new": c["due"],
                                       "src": f"{xlys.SOURCE_NAMES.get(c['source'], c['source'])} · {c['source_ref']}"})
-                if it.get("due"):
+                if it.get("due") and c["source"] != "study":   # 复习块每天自动重排，不算“改了截止”
                     it["change"] = f"截止 {it['due'][5:].replace('-', '/')} → {c['due'][5:].replace('-', '/')}"
                 it["due"] = c["due"]
                 changed = True
@@ -199,9 +204,12 @@ def merge_candidate(led: dict, c: dict, stats: dict) -> str:
         it["history"].append({"at": at, "field": "change", "old": None, "new": c["change"],
                               "src": f"{xlys.SOURCE_NAMES.get(c['source'], c['source'])} · {c['source_ref']}"})
     # 来源自己知道做没做完的：朝夕勾掉了；待决清单里那一行挪走了；事项卡的“下一步”里没有这一条了
-    if "completed" in c and c["source"] in ("chaoxi", "assistant"):
-        it["src_done"] = bool(c["completed"])
-    if c.get("chaoxi"):
+    elsewhere = c.get("gone") and any(r["source"] != c["source"] for r in it["refs"])
+    if elsewhere:
+        it.pop("chaoxi", None)   # 别处也提过这件事：朝夕里删了那条，事情还在
+    elif "completed" in c and c["source"] in ("chaoxi", "assistant", "study"):
+        it["src_done"], it["src_gone"] = bool(c["completed"]), bool(c.get("gone"))
+    if c.get("chaoxi") and not elsewhere:
         it["chaoxi"] = c["chaoxi"]
     if c.get("rec"):
         it["rec"] = c["rec"]
@@ -305,23 +313,24 @@ def merge_file(led: dict, doc: dict, stats: dict) -> None:
 
 
 def halt_check(led: dict) -> None:
-    """停止条件：任一启用来源连续 3 天 fail → 停用每日 AI 扫描（本机定时任务或 Orca 自动化），并在 scanlog 里标出来（页面会显示）。"""
+    """停止条件：任一启用来源连续 3 天 fail → 停用 Orca 上的每日扫描，并在 scanlog 里标出来（页面会显示）。
+    来源读通以后清掉标记，下次再连续失败才停得住。本机定时任务不停：一个来源坏了，别的来源还要照常读，坏的那个简报里天天写着。"""
     import subprocess
     cfg = xlys.load_config()
     log = xlys.read_jsonl(xlys.path("scanlog.jsonl"))
+    for src, mark in list((led.get("halted") or {}).items()):
+        if any(r.get("source") == src and r.get("state") in ("ok", "warn") and not r.get("halted")
+               and (r.get("finished") or "") > (mark.get("at") or "") for r in log):
+            led["halted"].pop(src)
+    if cfg.get("automation_id") == "launchd":
+        return
     for src in ("chaoxi", "minutes", "files", "wechat"):
         if not cfg["sources"].get(src) or not xlys.failing_streak(log, src):
             continue
         if (led.get("halted") or {}).get(src):
             continue
         aid, ok = cfg.get("automation_id"), False
-        if aid == "launchd":
-            try:
-                import ai_scan  # noqa: PLC0415
-                ok = ai_scan.disable()
-            except Exception:  # noqa: BLE001
-                ok = False
-        elif aid:
+        if aid:
             try:
                 p = subprocess.run([cfg.get("orca_bin") or "orca", "automations", "edit", aid, "--disabled"],
                                    capture_output=True, text=True, timeout=60)
@@ -348,6 +357,7 @@ def main(argv=None) -> int:
         return 0
     done = set(led["merged_files"])
     stats = {"new": 0, "changed": 0, "skipped": 0, "files": 0}
+    bad = 0
     cdir = xlys.path("candidates", "x").parent
     for f in sorted(cdir.glob("*.json")):
         if f.name in done:
@@ -356,7 +366,15 @@ def main(argv=None) -> int:
         if not isinstance(doc, dict):
             print("跳过（不是合法 JSON）：", f.name)
             continue
-        merge_file(led, doc, stats)
+        # 一份候选写坏了只搁置这一份，别的照常入账；改好之后再跑一次就会补上
+        trial, counted = copy.deepcopy(led), dict(stats)
+        try:
+            merge_file(trial, doc, counted)
+        except Exception as e:  # noqa: BLE001
+            bad += 1
+            print(f"没合并 {f.name}：{e or type(e).__name__}")
+            continue
+        led, stats = trial, counted
         led["merged_files"].append(f.name)
         stats["files"] += 1
     existing = {f.name for f in cdir.glob("*.json")}
@@ -377,8 +395,8 @@ def main(argv=None) -> int:
     for f in cdir.glob("*.json"):
         if dt.datetime.fromtimestamp(f.stat().st_mtime, xlys.TZ) < cutoff:
             f.unlink()
-    print(f"merged files={stats['files']} new={stats['new']} changed={stats['changed']} skipped={stats['skipped']} total={len(led['items'])}")
-    return 0
+    print(f"merged files={stats['files']} new={stats['new']} changed={stats['changed']} skipped={stats['skipped']} total={len(led['items'])}" + (f" bad={bad}" if bad else ""))
+    return 1 if bad and "--keep-going" not in argv else 0
 
 
 if __name__ == "__main__":

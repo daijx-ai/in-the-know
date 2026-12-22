@@ -149,7 +149,8 @@ class ServeTests(Env):
         self.assertTrue(next(x for x in self.cx()["items"] if x.get("capture_request_id") == rid)["completed"])
         # 冲突：朝夕返回 conflict 时不改本地
         real = app.chaoxi_run
-        app.chaoxi_run = lambda mode, p, cfg=None: {"ok": False, "status": "conflict", "saved": False} if mode == "--change" else real(mode, p, cfg)
+        app.chaoxi_run = lambda mode, p, cfg=None, dry=False: ({"ok": False, "status": "conflict", "saved": False}
+                                                                 if mode == "--change" and not dry else real(mode, p, cfg, dry))
         try:
             code, j = self.req("/api/action", {"id": sid, "action": "reopen"})
         finally:
