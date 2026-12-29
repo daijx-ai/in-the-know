@@ -62,6 +62,7 @@ class MailDB:
 ME_G, ME_Q = "me@example.com", "123456789@qq.com"
 ALL, GIN, GSENT = f"{G}/%5BGmail%5D/All%20Mail", f"{G}/INBOX", f"{G}/%5BGmail%5D/Sent%20Mail"
 QIN, QSENT = f"{Q}/INBOX", f"{Q}/%E5%B7%B2%E5%8F%91%E9%80%81"
+HISTORY_SQL = "SELECT m.ROWID, m.mailbox, a.address FROM messages m JOIN addresses a ON a.ROWID = m.sender"
 
 
 class MailTests(Env):
@@ -143,6 +144,66 @@ class MailTests(Env):
         db.close()
         row, snap = self.run_mail()
         self.assertEqual([a["account"] for a in snap["accounts"]], ["账号1"])
+
+    def read_traced(self, db):
+        queries = []
+        db.c.set_trace_callback(queries.append)
+        got = collect.mail_read(db.c, 7)
+        return got, queries.count(HISTORY_SQL)
+
+    def test_no_sent_mailbox_skips_history(self):
+        for has_labels in (True, False):
+            for has_inbox in (True, False):
+                with self.subTest(labels=has_labels, inbox=has_inbox):
+                    db = MailDB(":memory:")
+                    self.addCleanup(db.c.close)
+                    for bid, url in db.c.execute("SELECT ROWID, url FROM mailboxes").fetchall():
+                        if collect.mail_box_kind(url) == "sent":
+                            db.c.execute("DELETE FROM mailboxes WHERE ROWID=?", (bid,))
+                    if not has_labels:
+                        db.c.execute("DROP TABLE labels")
+                    if has_inbox:
+                        db.msg(QIN, "2026-11-08T08:00:00+08:00", ("teacher@example.com", ""),
+                               [ME_Q], "收件人推断账号")
+                        db.msg(QIN, "2020-01-01T08:00:00+08:00", ("old@example.com", ""), [], "旧邮件")
+                    got, history_calls = self.read_traced(db)
+                    self.assertEqual(history_calls, 0, "无 Sent 信箱时不查询全量发件人历史")
+                    self.assertEqual([a["account"] for a in got["accounts"]],
+                                     [collect.mail_mask(ME_Q)] if has_inbox else [])
+                    self.assertEqual(len(got["messages"]), int(has_inbox))
+
+    def test_sent_aliases_and_label_only_keep_history(self):
+        for alias in sorted(collect.MAIL_SENT):
+            with self.subTest(alias=alias):
+                db = MailDB(":memory:")
+                self.addCleanup(db.c.close)
+                db.c.execute("DELETE FROM mailboxes WHERE ROWID=?", (db.box[QSENT],))
+                db.c.execute("UPDATE mailboxes SET url=? WHERE ROWID=?",
+                             (f"local:///{alias.upper()}", db.box[GSENT]))
+                # Sent 只作标签；跨账号、无账号的 Sent 也保持原来的历史统计。
+                db.msg(QIN, "2026-11-08T08:00:00+08:00", ("teacher@example.com", ""), [ME_Q], "近期收件")
+                db.msg(ALL, "2020-01-01T08:00:00+08:00", ("Alias@example.com", ""), [], "历史发件",
+                       labels=[GSENT, GSENT], deleted=1)
+                got, history_calls = self.read_traced(db)
+                self.assertEqual(history_calls, 1)
+                by_account = {a["account"]: a for a in got["accounts"]}
+                self.assertIn("al***@example.com", by_account)
+                self.assertEqual(by_account["al***@example.com"]["sent"], 0)
+
+    def test_empty_accounts_with_sent_still_query_history(self):
+        db = MailDB(":memory:")
+        self.addCleanup(db.c.close)
+        got, history_calls = self.read_traced(db)
+        self.assertEqual(history_calls, 1)
+        self.assertEqual(got, {"accounts": [], "messages": [], "newest": None})
+
+    def test_no_sent_still_reports_bad_address_schema(self):
+        db = MailDB(":memory:")
+        self.addCleanup(db.c.close)
+        db.c.execute("DELETE FROM mailboxes")
+        db.c.execute("ALTER TABLE addresses RENAME COLUMN address TO missing_address")
+        with self.assertRaisesRegex(sqlite3.OperationalError, "a.address"):
+            collect.mail_read(db.c, 7)
 
     def test_stale_warn(self):
         self.build(newest="2026-11-05T08:00:00+08:00")
