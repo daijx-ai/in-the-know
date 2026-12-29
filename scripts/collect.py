@@ -726,10 +726,11 @@ def mail_read(conn: sqlite3.Connection, days: int) -> dict:
     to_cnt = {a: Counter() for a in accts}
     inbox_n = Counter()
     lab_sent = {b for b, x in boxes.items() if x["kind"] == "sent"}
-    for rid, bid, addr in conn.execute("SELECT m.ROWID, m.mailbox, a.address FROM messages m JOIN addresses a ON a.ROWID = m.sender"):
-        a = (boxes.get(bid) or {}).get("acct")
-        if a in sent_from and ({bid} | labels.get(rid, set())) & lab_sent and addr:
-            sent_from[a][addr.lower()] += 1
+    if lab_sent:
+        for rid, bid, addr in conn.execute("SELECT m.ROWID, m.mailbox, a.address FROM messages m JOIN addresses a ON a.ROWID = m.sender"):
+            a = (boxes.get(bid) or {}).get("acct")
+            if a in sent_from and ({bid} | labels.get(rid, set())) & lab_sent and addr:
+                sent_from[a][addr.lower()] += 1
     for v in picked.values():
         if v["box"] == "inbox":
             inbox_n[v["acct"]] += 1

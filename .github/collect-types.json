@@ -1,0 +1,25 @@
+{
+  "version": 0,
+  "files": {
+    "scripts/collect.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 20,
+        "endColumn": 23,
+        "lineCount": 1
+      },
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 56,
+        "endColumn": 71,
+        "lineCount": 1
+      },
+      {
+        "rule": "no-matching-overload",
+        "startColumn": 13,
+        "endColumn": 72,
+        "lineCount": 1
+      }
+    ]
+  }
+}

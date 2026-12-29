@@ -1,6 +1,12 @@
 # 只放行公开的源码；其余一律不进仓库（个人文档、演示快照、推广素材、构建产物）。
 /*
 !/.gitignore
+!/.github/
+/.github/*
+!/.github/collect-types.json
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/collect.yml
 !/LICENSE
 !/README.md
 !/install.sh
